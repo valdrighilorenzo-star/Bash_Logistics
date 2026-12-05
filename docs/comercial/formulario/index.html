@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Diagnóstico · Bash Logistics</title>
+<style>
+  /* Paleta neutra del producto (src/estilos/paleta.css, tema claro). */
+  :root {
+    --bg: #FAF9F7; --card: #FFFFFF; --card2: #F2F0EC; --line: #E4E1DB; --line-control: #847E72;
+    --txt: #38342D; --txt-strong: #171512; --muted: #625C52;
+    --acento: #1D6B86; --acento-hover: #17566C; --acento-contraste: #FFFFFF;
+    --aviso: #8A5200; --error: #B3362C;
+    --radio: 8px;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--txt);
+    font: 16px/1.5 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.5rem; color: var(--txt-strong); margin: 0 0 4px; }
+  h2 { font-size: 1.25rem; color: var(--txt-strong); margin: 0 0 16px; }
+  h2:focus { outline: none; }
+  .marca { color: var(--muted); font-size: .875rem; margin: 0 0 20px; }
+  .progreso { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; font-size: .875rem; color: var(--muted); }
+  .barra { flex: 1; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .barra > span { display: block; height: 100%; background: var(--acento); width: 0; }
+  .tarjeta { background: var(--card); border: 1px solid var(--line); border-radius: var(--radio); padding: 20px; }
+  .campo { margin-bottom: 18px; }
+  .campo > label, legend { display: block; font-weight: 500; color: var(--txt-strong); margin-bottom: 6px; padding: 0; }
+  fieldset { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
+  input[type=text], input[type=number], textarea {
+    width: 100%; font: inherit; color: var(--txt); background: var(--card);
+    border: 1px solid var(--line-control); border-radius: var(--radio); padding: 10px 12px; min-height: 44px;
+  }
+  textarea { min-height: 88px; resize: vertical; }
+  .opciones { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opciones label {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px;
+    border: 1px solid var(--line-control); border-radius: var(--radio); background: var(--card); cursor: pointer;
+  }
+  .opciones label:has(input:checked) { border-color: var(--acento); background: #E8F1F4; color: var(--txt-strong); }
+  .opciones input { accent-color: var(--acento); width: 18px; height: 18px; margin: 0; }
+  .estado { font-size: .75rem; color: var(--muted); }
+  :focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+  .acciones { display: flex; justify-content: space-between; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-weight: 500; min-height: 44px; padding: 10px 18px; border-radius: var(--radio); cursor: pointer;
+    border: 1px solid var(--line-control); background: var(--card); color: var(--txt-strong);
+  }
+  button.primario { background: var(--acento); border-color: var(--acento); color: var(--acento-contraste); }
+  button.primario:hover { background: var(--acento-hover); }
+  button[disabled] { visibility: hidden; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 20px; font-size: .9375rem; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr.total td { font-weight: 700; color: var(--txt-strong); border-bottom: 2px solid var(--txt-strong); }
+  .aviso { border-left: 4px solid var(--aviso); background: var(--card2); padding: 10px 12px; margin: 0 0 16px; color: var(--txt-strong); }
+  .plan { font-size: 1.125rem; color: var(--txt-strong); margin: 0 0 12px; }
+  .resumen dt { font-weight: 500; color: var(--txt-strong); margin-top: 10px; }
+  .resumen dd { margin: 2px 0 0; white-space: pre-wrap; }
+  .solo-impresion { display: none; }
+  @media (max-width: 480px) {
+    main { padding: 16px 12px 48px; }
+    .tarjeta { padding: 16px; }
+    .acciones button { flex: 1; }
+    th, td { padding: 6px 4px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .progreso, .acciones, .no-imprimir { display: none !important; }
+    .tarjeta { border: 0; padding: 0; }
+    .solo-impresion { display: block; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Diagnóstico para su empresa</h1>
+  <p class="marca">Bash Logistics</p>
+  <div class="progreso" aria-hidden="true">
+    <span id="paso-texto"></span>
+    <div class="barra"><span id="paso-barra"></span></div>
+  </div>
+  <form id="formulario" class="tarjeta" autocomplete="off" novalidate>
+    <h2 id="titulo" tabindex="-1"></h2>
+    <p id="paso-lector" class="solo-impresion" aria-live="polite"></p>
+    <div id="cuerpo"></div>
+    <div class="acciones">
+      <button type="button" id="anterior">Anterior</button>
+      <button type="submit" id="siguiente" class="primario">Siguiente</button>
+    </div>
+  </form>
+</main>
+<script>
+'use strict';
+
+/* Lista de precios en COP. Debe coincidir con docs/comercial/tarifas.md (§3 a §5). */
+const PRECIOS = {
+  trm: 3500,
+  base: 280000,
+  descuentoHospedajePropio: 100000,
+  minUsuarios: 3,
+  usuario: { arranque: 40000, operacion: 55000, empresa: 75000 },
+  piso: { arranque: 2500000, operacion: 4500000, empresa: 8000000 },
+  incluidos: { arranque: 5, operacion: 8, empresa: 15 },
+  usuarioAdicional: 150000,
+  bloqueMigracion: 400000,
+  recargo: {
+    ia500: 60000, ia2000: 200000, whatsapp: 80000, almacenamiento10gb: 15000,
+    rendimiento2: 30000, rendimiento3: 280000, licitacionesFuente: 40000,
+    facturacion: 90000, sitio: 150000, crmExterno: 60000, sensibles: 120000, dominio: 12500
+  },
+  activacion: { whatsapp: 400000, crmExterno: 1200000 }
+};
+
+const NOMBRE_PLAN = { arranque: 'Arranque', operacion: 'Operación', empresa: 'Empresa' };
+
+/* Módulos de docs/modulos.md. disponible: true si se puede activar hoy. */
+const MODULOS = [
+  { v: 'crm', t: 'Clientes y seguimiento (CRM)', disponible: true },
+  { v: 'productos', t: 'Catálogo de productos (Inventario)', disponible: true },
+  { v: 'correo', t: 'Correo del equipo', disponible: true },
+  { v: 'calendario', t: 'Agenda y citas', disponible: false, plan: 'operacion' },
+  { v: 'proyectos', t: 'Proyectos y tareas', disponible: false, plan: 'operacion' },
+  { v: 'manuales', t: 'Manuales y procedimientos', disponible: false, plan: 'operacion' },
+  { v: 'cotizador', t: 'Cotizaciones', disponible: false, plan: 'operacion' },
+  { v: 'compras', t: 'Compras', disponible: false, plan: 'operacion' },
+  { v: 'ventas', t: 'Pedidos y ventas', disponible: false, plan: 'operacion' },
+  { v: 'inventario', t: 'Existencias y bodegas', disponible: false, plan: 'operacion' },
+  { v: 'facturacion', t: 'Facturación', disponible: false, plan: 'empresa' },
+  { v: 'cartera', t: 'Cuentas por cobrar', disponible: false, plan: 'empresa' },
+  { v: 'contabilidad', t: 'Contabilidad', disponible: false, plan: 'empresa' },
+  { v: 'gerencia', t: 'Indicadores de gerencia', disponible: false, plan: 'empresa' },
+  { v: 'rrhh', t: 'Personal y nómina (RR. HH.)', disponible: false, plan: 'empresa' }
+];
+
+const SI_NO = [{ v: 'si', t: 'Sí' }, { v: 'no', t: 'No' }];
+
+/* Las 12 secciones de cuestionario.md. Los id con clave alimentan el cálculo. */
+const SECCIONES = [
+  { titulo: 'Empresa y contexto', campos: [
+    { id: 'empresa', tipo: 'texto', etiqueta: 'Nombre de la empresa' },
+    { id: 'sector', tipo: 'texto', etiqueta: 'Sector' },
+    { id: 'tamano', tipo: 'opcion', etiqueta: 'Personas que trabajan en la empresa', opciones: [
+      { v: '1-10', t: '1 a 10' }, { v: '11-50', t: '11 a 50' }, { v: '51-200', t: '51 a 200' }, { v: '200+', t: 'Más de 200' }] },
+    { id: 'sedes', tipo: 'numero', etiqueta: 'Número de sedes o bodegas', min: 1 },
+    { id: 'pais_moneda', tipo: 'texto', etiqueta: 'País y moneda en que factura' },
+    { id: 'varias_empresas', tipo: 'opcion', etiqueta: '¿Varias razones sociales deben usar el mismo sistema?', opciones: SI_NO }
+  ]},
+  { titulo: 'Objetivos', campos: [
+    { id: 'problema', tipo: 'opcion', etiqueta: '¿Qué quiere resolver primero?', opciones: [
+      { v: 'ventas', t: 'Ventas y seguimiento a clientes' }, { v: 'inventario', t: 'Inventario' }, { v: 'compras', t: 'Compras' },
+      { v: 'facturacion', t: 'Facturación y cartera' }, { v: 'proyectos', t: 'Proyectos' },
+      { v: 'informacion', t: 'Información dispersa' }, { v: 'otro', t: 'Otro' }] },
+    { id: 'costo_no_resolver', tipo: 'area', etiqueta: '¿Qué pasaría si no lo resuelve en 6 meses?' },
+    { id: 'exito_90', tipo: 'area', etiqueta: '¿Qué cifra le dirá en 90 días que funcionó?' },
+    { id: 'intentos', tipo: 'area', etiqueta: '¿Qué ha probado antes y por qué no funcionó?' }
+  ]},
+  { titulo: 'Procesos', campos: [
+    { id: 'modulos', tipo: 'multi', etiqueta: '¿Qué áreas necesita en el sistema?', opciones: MODULOS },
+    { id: 'documentos', tipo: 'opcion', etiqueta: 'Cotizaciones, pedidos y facturas al mes', opciones: [
+      { v: 'menos1000', t: 'Menos de 1.000' }, { v: '1000a5000', t: '1.000 a 5.000' }, { v: 'mas5000', t: 'Más de 5.000' }] },
+    { id: 'herramientas_hoy', tipo: 'area', etiqueta: '¿Con qué lleva hoy esas áreas (papel, Excel, otro software)?' },
+    { id: 'aprobaciones', tipo: 'area', etiqueta: '¿Qué pasos requieren aprobación y de quién?' }
+  ]},
+  { titulo: 'Equipo y usuarios', campos: [
+    { id: 'usuarios', tipo: 'numero', etiqueta: 'Personas que usarán el sistema cada mes', min: 1 },
+    { id: 'roles', tipo: 'area', etiqueta: 'Roles del equipo y qué no debe ver cada uno' },
+    { id: 'usuarios_12m', tipo: 'numero', etiqueta: 'Usuarios previstos en 12 meses', min: 1 },
+    { id: 'administrador', tipo: 'texto', etiqueta: 'Cargo de quien administrará el sistema' }
+  ]},
+  { titulo: 'Datos y migración', campos: [
+    { id: 'fuentes', tipo: 'numero', etiqueta: 'Fuentes de datos a cargar (hojas, programas, archivos)', min: 0 },
+    { id: 'registros', tipo: 'opcion', etiqueta: 'Registros a cargar (clientes, contactos y productos)', opciones: [
+      { v: 'hasta2000', t: 'Hasta 2.000' }, { v: '2000a7000', t: '2.000 a 7.000' },
+      { v: '7000a20000', t: '7.000 a 20.000' }, { v: 'mas20000', t: 'Más de 20.000' }] },
+    { id: 'datos_limpios', tipo: 'opcion', etiqueta: '¿Los datos están sin duplicados y con códigos?', opciones: [
+      { v: 'si', t: 'Sí' }, { v: 'parcial', t: 'En parte' }, { v: 'no', t: 'No' }] },
+    { id: 'historico', tipo: 'opcion', etiqueta: '¿Necesita traer el histórico?', opciones: SI_NO }
+  ]},
+  { titulo: 'Integraciones', campos: [
+    { id: 'whatsapp', tipo: 'opcion', etiqueta: '¿Atender o avisar a sus clientes por WhatsApp desde el sistema?', opciones: SI_NO },
+    { id: 'crm_externo', tipo: 'opcion', etiqueta: '¿Mantener sincronizado HubSpot u otro CRM?', opciones: SI_NO },
+    { id: 'factura', tipo: 'opcion', etiqueta: '¿Emitir factura electrónica DIAN desde el sistema?', opciones: SI_NO },
+    { id: 'sitio', tipo: 'opcion', etiqueta: '¿Un sitio web público conectado al sistema?', opciones: SI_NO },
+    { id: 'correo_actual', tipo: 'opcion', etiqueta: 'Correo que usa el equipo', opciones: [
+      { v: 'google', t: 'Google Workspace' }, { v: 'microsoft', t: 'Microsoft 365' }, { v: 'otro', t: 'Otro' }] },
+    { id: 'otras_integraciones', tipo: 'area', etiqueta: 'Otras integraciones (calendarios, bancos, otros sistemas)' }
+  ]},
+  { titulo: 'Marca y experiencia', campos: [
+    { id: 'nombre_visible', tipo: 'texto', etiqueta: 'Nombre que verá el equipo en la aplicación' },
+    { id: 'logo', tipo: 'opcion', etiqueta: '¿Tiene logo en vector (SVG o PDF)?', opciones: SI_NO },
+    { id: 'colores', tipo: 'texto', etiqueta: 'Colores de marca' },
+    { id: 'tema', tipo: 'opcion', etiqueta: 'Tema por defecto', opciones: [
+      { v: 'claro', t: 'Claro' }, { v: 'calido', t: 'Cálido' }, { v: 'oscuro', t: 'Oscuro' }] },
+    { id: 'tono', tipo: 'opcion', etiqueta: 'Tono de los textos', opciones: [
+      { v: 'formal', t: 'Formal' }, { v: 'cercano', t: 'Cercano' }] },
+    { id: 'direccion', tipo: 'texto', etiqueta: 'Dirección deseada para la aplicación' },
+    { id: 'dispositivo', tipo: 'opcion', etiqueta: 'Uso principal', opciones: [
+      { v: 'computador', t: 'Computador' }, { v: 'celular', t: 'Celular' }, { v: 'ambos', t: 'Ambos' }] }
+  ]},
+  { titulo: 'Técnico e infraestructura', campos: [
+    { id: 'dominio', tipo: 'opcion', etiqueta: 'Dominio', opciones: [
+      { v: 'propio', t: 'Tengo dominio propio' }, { v: 'gestionado', t: 'Que Bash lo registre y administre' }] },
+    { id: 'hospedaje', tipo: 'opcion', etiqueta: 'Hospedaje', opciones: [
+      { v: 'bash', t: 'En las cuentas de Bash' }, { v: 'propio', t: 'En cuentas a nombre de mi empresa' }] },
+    { id: 'responsable_ti', tipo: 'texto', etiqueta: 'Quién administra hoy la tecnología' },
+    { id: 'conectividad', tipo: 'opcion', etiqueta: 'Conexión a internet en sedes y bodegas', opciones: [
+      { v: 'buena', t: 'Buena' }, { v: 'variable', t: 'Variable' }, { v: 'mala', t: 'Mala' }] },
+    { id: 'politicas_ti', tipo: 'area', etiqueta: 'Políticas de TI que el sistema deba cumplir' }
+  ]},
+  { titulo: 'Seguridad y normativa', campos: [
+    { id: 'sensibles', tipo: 'opcion', etiqueta: '¿Guardará datos sensibles, como información de salud?', opciones: SI_NO },
+    { id: 'politica_datos', tipo: 'opcion', etiqueta: '¿Tiene política de tratamiento de datos y recoge el consentimiento?', opciones: SI_NO },
+    { id: 'segundo_factor', tipo: 'opcion', etiqueta: 'Segundo factor de autenticación', opciones: [
+      { v: 'todos', t: 'Para todo el equipo' }, { v: 'opcional', t: 'Opcional' }] },
+    { id: 'retencion', tipo: 'texto', etiqueta: 'Tiempo de conservación de registros e historial' },
+    { id: 'auditorias', tipo: 'opcion', etiqueta: '¿Tiene auditorías externas?', opciones: SI_NO }
+  ]},
+  { titulo: 'Capacidad', campos: [
+    { id: 'almacenamiento', tipo: 'opcion', etiqueta: 'Archivos y adjuntos en el primer año', opciones: [
+      { v: 'menos5', t: 'Menos de 5 GB' }, { v: '5a15', t: '5 a 15 GB' }, { v: '15a30', t: '15 a 30 GB' }, { v: '30a50', t: '30 a 50 GB' }, { v: 'mas50', t: 'Más de 50 GB' }] },
+    { id: 'ia', tipo: 'opcion', etiqueta: 'Asistente de IA', opciones: [
+      { v: 'no', t: 'Sin IA' }, { v: '500', t: 'Uso ligero, hasta 500 consultas al mes' }, { v: '2000', t: 'Uso intensivo, hasta 2.000' }] },
+    { id: 'licitaciones', tipo: 'numero', etiqueta: 'Fuentes de licitaciones a vigilar', min: 0 },
+    { id: 'mensajes_whatsapp', tipo: 'texto', etiqueta: 'Mensajes de WhatsApp al mes (avisos y promociones)' }
+  ]},
+  { titulo: 'Presupuesto, plazos y soporte', campos: [
+    { id: 'presupuesto_impl', tipo: 'texto', etiqueta: 'Presupuesto para la implementación' },
+    { id: 'presupuesto_mes', tipo: 'texto', etiqueta: 'Presupuesto mensual' },
+    { id: 'fecha_objetivo', tipo: 'texto', etiqueta: 'Fecha en que lo necesita funcionando' },
+    { id: 'soporte', tipo: 'opcion', etiqueta: 'Soporte esperado', opciones: [
+      { v: '2dias', t: 'Respuesta en 2 días hábiles' }, { v: '1dia', t: 'Respuesta en 1 día hábil' }, { v: 'horas', t: 'Horas para fallos críticos' }] },
+    { id: 'pago', tipo: 'opcion', etiqueta: 'Forma de pago', opciones: [
+      { v: 'mensual', t: 'Mensual' }, { v: 'anual', t: 'Anual (2 meses gratis)' }] }
+  ]},
+  { titulo: 'Decisión', campos: [
+    { id: 'decisor', tipo: 'texto', etiqueta: 'Quién decide y quién paga' },
+    { id: 'alternativas', tipo: 'area', etiqueta: 'Otras opciones que está evaluando' },
+    { id: 'criterio', tipo: 'opcion', etiqueta: 'Criterio que más pesa', opciones: [
+      { v: 'precio', t: 'Precio' }, { v: 'facilidad', t: 'Facilidad' }, { v: 'soporte', t: 'Soporte' },
+      { v: 'medida', t: 'A la medida' }, { v: 'seguridad', t: 'Seguridad' }] },
+    { id: 'siguiente_paso', tipo: 'texto', etiqueta: 'Siguiente paso y fecha' }
+  ]}
+];
+
+const respuestas = {};
+let paso = 0;
+const TOTAL = SECCIONES.length; // el paso TOTAL es el resultado
+
+const $ = (id) => document.getElementById(id);
+const cop = (n) => 'COP ' + new Intl.NumberFormat('es-CO').format(n);
+const usd = (n) => 'USD ' + new Intl.NumberFormat('es-CO').format(Math.round(n / PRECIOS.trm));
+const texto = (v) => document.createTextNode(v);
+
+function el(tag, attrs, hijos) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'text') n.textContent = v; else n.setAttribute(k, v);
+  }
+  for (const h of hijos || []) n.append(h);
+  return n;
+}
+
+function campo(c) {
+  const valor = respuestas[c.id];
+  if (c.tipo === 'opcion' || c.tipo === 'multi') {
+    const tipo = c.tipo === 'opcion' ? 'radio' : 'checkbox';
+    const ops = c.opciones.map((o) => {
+      const input = el('input', { type: tipo, name: c.id, value: o.v, autocomplete: 'off' });
+      if (tipo === 'radio' ? valor === o.v : (valor || []).includes(o.v)) input.checked = true;
+      const hijos = [input, texto(o.t)];
+      if (o.disponible === false) hijos.push(el('span', { class: 'estado', text: '(próximamente)' }));
+      return el('label', {}, hijos);
+    });
+    return el('fieldset', {}, [el('legend', { text: c.etiqueta }), el('div', { class: 'opciones' }, ops)]);
+  }
+  const id = 'c-' + c.id;
+  const control = c.tipo === 'area'
+    ? el('textarea', { id, name: c.id, autocomplete: 'off' })
+    : el('input', { id, name: c.id, type: c.tipo === 'numero' ? 'number' : 'text', autocomplete: 'off',
+        ...(c.tipo === 'numero' ? { min: String(c.min ?? 0), inputmode: 'numeric', step: '1' } : {}) });
+  if (valor !== undefined) control.value = valor;
+  return el('div', { class: 'campo' }, [el('label', { for: id, text: c.etiqueta }), control]);
+}
+
+function guardarPaso() {
+  if (paso >= TOTAL) return;
+  const form = $('formulario');
+  for (const c of SECCIONES[paso].campos) {
+    if (c.tipo === 'multi') {
+      respuestas[c.id] = [...form.querySelectorAll(`input[name="${c.id}"]:checked`)].map((i) => i.value);
+    } else if (c.tipo === 'opcion') {
+      const sel = form.querySelector(`input[name="${c.id}"]:checked`);
+      if (sel) respuestas[c.id] = sel.value; else delete respuestas[c.id];
+    } else {
+      const v = form.elements[c.id].value.trim();
+      if (v === '') delete respuestas[c.id];
+      else respuestas[c.id] = c.tipo === 'numero' ? Math.max(c.min ?? 0, Math.floor(Number(v)) || 0) : v;
+    }
+  }
+}
+
+/* Reglas de cuestionario.md, «De las respuestas a la propuesta». */
+function calcular(r) {
+  const P = PRECIOS;
+  const mods = r.modulos || [];
+  const elegidos = MODULOS.filter((m) => mods.includes(m.v));
+  const plan = elegidos.some((m) => m.plan === 'empresa') ? 'empresa'
+    : elegidos.some((m) => m.plan === 'operacion') ? 'operacion' : 'arranque';
+  const usuarios = Math.max(P.minUsuarios, Number(r.usuarios) || 0);
+  const docs = r.documentos || 'menos1000';
+  const rendimiento = r.hospedaje === 'propio' ? 0
+    : (usuarios > 25 || docs === 'mas5000') ? 3 : (usuarios > 10 || docs === '1000a5000') ? 2 : 0;
+
+  const mensual = [];
+  const base = P.base - (r.hospedaje === 'propio' ? P.descuentoHospedajePropio : 0);
+  mensual.push(['Base por instalación' + (r.hospedaje === 'propio' ? ' (hospedaje propio)' : ''), base]);
+  mensual.push([`${usuarios} usuarios × ${cop(P.usuario[plan])}`, usuarios * P.usuario[plan]]);
+  if (r.ia === '500') mensual.push(['IA, 500 consultas', P.recargo.ia500]);
+  if (r.ia === '2000') mensual.push(['IA, 2.000 consultas', P.recargo.ia2000]);
+  if (r.whatsapp === 'si') mensual.push(['WhatsApp, un número (más el consumo de Meta)', P.recargo.whatsapp]);
+  const bloquesGb = { '5a15': 1, '15a30': 3, '30a50': 5 }[r.almacenamiento] || 0;
+  if (bloquesGb) mensual.push([`Almacenamiento, ${bloquesGb} × 10 GB`, bloquesGb * P.recargo.almacenamiento10gb]);
+  if (rendimiento === 2) mensual.push(['Rendimiento nivel 2', P.recargo.rendimiento2]);
+  if (rendimiento === 3) mensual.push(['Rendimiento nivel 3', P.recargo.rendimiento3]);
+  const fuentesLic = Number(r.licitaciones) || 0;
+  if (fuentesLic) mensual.push([`Licitaciones, ${fuentesLic} ${fuentesLic === 1 ? 'fuente' : 'fuentes'}`, fuentesLic * P.recargo.licitacionesFuente]);
+  if (r.factura === 'si') mensual.push(['Facturación electrónica (más documentos al costo del proveedor)', P.recargo.facturacion]);
+  if (r.sitio === 'si') mensual.push(['Sitio web público', P.recargo.sitio]);
+  if (r.crm_externo === 'si') mensual.push(['CRM externo', P.recargo.crmExterno]);
+  if (r.sensibles === 'si') mensual.push(['Datos sensibles (salud)', P.recargo.sensibles]);
+  if (r.dominio === 'gestionado') mensual.push(['Dominio gestionado', P.recargo.dominio]);
+
+  const impl = [];
+  impl.push([`Piso del plan ${NOMBRE_PLAN[plan]} (incluye ${P.incluidos[plan]} usuarios)`, P.piso[plan]]);
+  const extra = Math.max(0, usuarios - P.incluidos[plan]);
+  if (extra) impl.push([`${extra} ${extra === 1 ? 'usuario adicional' : 'usuarios adicionales'} × ${cop(P.usuarioAdicional)}`, extra * P.usuarioAdicional]);
+  const fuentes = Number(r.fuentes) || 0;
+  const bloques = Math.max(0, fuentes - 1) + ({ '2000a7000': 1, '7000a20000': 3 }[r.registros] || 0);
+  if (bloques) impl.push([`${bloques} ${bloques === 1 ? 'bloque' : 'bloques'} de migración`, bloques * P.bloqueMigracion]);
+  if (r.whatsapp === 'si') impl.push(['Activación de WhatsApp', P.activacion.whatsapp]);
+  if (r.crm_externo === 'si') impl.push(['Integración con el CRM externo', P.activacion.crmExterno]);
+
+  const porCotizar = [];
+  if (r.varias_empresas === 'si') porCotizar.push('Una instalación aparte por cada razón social adicional');
+  if (r.registros === 'mas20000') porCotizar.push('Migración de más de 20.000 registros');
+  if (r.almacenamiento === 'mas50') porCotizar.push('Almacenamiento de más de 50 GB');
+  if (r.factura === 'si') porCotizar.push('Activación con el proveedor de factura electrónica');
+  if (r.sitio === 'si') porCotizar.push('Diseño del sitio web');
+  porCotizar.push('Horas de personalización, si las hay');
+
+  const suma = (l) => l.reduce((s, [, v]) => s + v, 0);
+  const totalMensual = suma(mensual);
+  return {
+    plan, usuarios, rendimiento, mensual, impl, porCotizar,
+    totalMensual, totalImpl: suma(impl), totalAnual: totalMensual * 10,
+    proximamente: elegidos.filter((m) => !m.disponible).map((m) => m.t).concat(
+      r.factura === 'si' ? ['Facturación electrónica'] : [],
+      r.sitio === 'si' ? ['Sitio web público'] : [],
+      fuentesLic ? ['Licitaciones'] : [])
+  };
+}
+
+function tabla(filas, totalEtiqueta, total) {
+  const cuerpo = filas.map(([t, v]) => el('tr', {}, [el('td', { text: t }), el('td', { class: 'num', text: cop(v) }), el('td', { class: 'num', text: usd(v) })]));
+  cuerpo.push(el('tr', { class: 'total' }, [el('td', { text: totalEtiqueta }), el('td', { class: 'num', text: cop(total) }), el('td', { class: 'num', text: usd(total) })]));
+  return el('table', {}, [
+    el('thead', {}, [el('tr', {}, [el('th', { text: 'Concepto' }), el('th', { class: 'num', text: 'COP' }), el('th', { class: 'num', text: 'USD' })])]),
+    el('tbody', {}, cuerpo)
+  ]);
+}
+
+function resultado() {
+  const r = calcular(respuestas);
+  const nodos = [];
+  nodos.push(el('p', { class: 'plan', text: `Plan recomendado: ${NOMBRE_PLAN[r.plan]}, ${r.usuarios} usuarios` }));
+  if (r.proximamente.length) {
+    nodos.push(el('p', { class: 'aviso', text: `Disponibles próximamente: ${r.proximamente.join(', ')}. Puede empezar con el plan Arranque y subir de plan cuando estén listos.` }));
+  }
+  nodos.push(el('h3', { text: 'Mensualidad' }), tabla(r.mensual, 'Total mensual', r.totalMensual));
+  if (respuestas.pago === 'anual') nodos.push(el('p', { text: `Pago anual: ${cop(r.totalAnual)} (${usd(r.totalAnual)}) por 12 meses.` }));
+  nodos.push(el('h3', { text: 'Implementación' }), tabla(r.impl, 'Total implementación', r.totalImpl));
+  nodos.push(el('h3', { text: 'Por cotizar' }), el('ul', {}, r.porCotizar.map((t) => el('li', { text: t }))));
+  nodos.push(el('p', { class: 'estado', text: `Valores sin IVA. USD calculado con TRM de referencia de COP ${new Intl.NumberFormat('es-CO').format(PRECIOS.trm)}.` }));
+
+  const dl = el('dl', { class: 'resumen solo-impresion' });
+  for (const s of SECCIONES) for (const c of s.campos) {
+    const v = respuestas[c.id];
+    if (v === undefined || (Array.isArray(v) && !v.length)) continue;
+    const mostrar = c.opciones
+      ? [].concat(v).map((x) => (c.opciones.find((o) => o.v === x) || { t: x }).t).join(', ')
+      : String(v);
+    dl.append(el('dt', { text: c.etiqueta }), el('dd', { text: mostrar }));
+  }
+  nodos.push(el('h3', { class: 'solo-impresion', text: 'Respuestas' }), dl);
+
+  const descargar = el('button', { type: 'button', class: 'no-imprimir', text: 'Descargar respuestas (JSON)' });
+  descargar.addEventListener('click', () => {
+    const datos = JSON.stringify({ fecha: new Date().toISOString().slice(0, 10), respuestas, resultado: r }, null, 2);
+    const url = URL.createObjectURL(new Blob([datos], { type: 'application/json' }));
+    const a = el('a', { href: url, download: 'diagnostico-bash-logistics.json' });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  });
+  const imprimir = el('button', { type: 'button', class: 'no-imprimir', text: 'Imprimir' });
+  imprimir.addEventListener('click', () => window.print());
+  nodos.push(el('div', { class: 'acciones no-imprimir' }, [descargar, imprimir]));
+  return nodos;
+}
+
+function pintar() {
+  const esResultado = paso >= TOTAL;
+  $('titulo').textContent = esResultado ? 'Propuesta' : `${paso + 1}. ${SECCIONES[paso].titulo}`;
+  $('cuerpo').replaceChildren(...(esResultado ? resultado() : SECCIONES[paso].campos.map(campo)));
+  const t = esResultado ? 'Resultado' : `Paso ${paso + 1} de ${TOTAL}`;
+  $('paso-texto').textContent = t;
+  $('paso-lector').textContent = t;
+  $('paso-barra').style.width = `${Math.round((Math.min(paso, TOTAL) / TOTAL) * 100)}%`;
+  $('anterior').disabled = paso === 0;
+  $('siguiente').hidden = esResultado;
+  $('siguiente').textContent = paso === TOTAL - 1 ? 'Ver propuesta' : 'Siguiente';
+  $('titulo').focus();
+  window.scrollTo(0, 0);
+}
+
+$('formulario').addEventListener('submit', (e) => {
+  e.preventDefault();
+  guardarPaso();
+  if (paso < TOTAL) { paso += 1; pintar(); }
+});
+$('anterior').addEventListener('click', () => {
+  guardarPaso();
+  if (paso > 0) { paso -= 1; pintar(); }
+});
+
+pintar();
+</script>
+</body>
+</html>

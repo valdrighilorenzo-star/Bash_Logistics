@@ -38,7 +38,7 @@ Solo en el PC de quien instala, para los scripts de verificación: `CLAUDE_DEV_E
 | `tools/seguridad/` | Escáner de secretos |
 | `tools/instalar/` | Instalador del esquema (`aplicar.mjs`) y de los módulos de la instalación (`modulos.mjs`); cuentas de prueba (`cuentas-prueba.mjs`) |
 | `tools/origen/` | Mapa de renombre y `renombrar.mjs`, el script de un solo uso del commit de origen |
-| `docs/` | Origen del código, portes, glosario, flujo entre IA, instalación, seguridad y `modulos.md` (generado por `tools/producto/documentar-modulos.mjs`) |
+| `docs/` | Origen del código, portes, glosario, flujo entre IA, instalación, seguridad y `modulos.md` (generado por `tools/producto/documentar-modulos.mjs`); `docs/comercial/` con el cuestionario de diagnóstico, las tarifas y el formulario para clientes |
 | `GUIA-UI.md` | Reglas de interfaz y componentes compartidos |
 
 ## Estado
