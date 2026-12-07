@@ -115,7 +115,7 @@ describe('modulos.mjs: activar', () => {
 
   it('un módulo desconocido, planeado o sin esquema todavía no se activa', async () => {
     expect((await correr(['--activar', 'nada'])).codigo).toBe(1)
-    const r = await correr(['--activar', 'inventario'], { filas: [fila('nucleo'), fila('productos')] })
+    const r = await correr(['--activar', 'compras'], { filas: [fila('nucleo'), fila('productos'), fila('crm')] })
     expect(r.codigo).toBe(1)
     expect(r.errores.join('\n')).toMatch(/planeado/)
     // Aunque su archivo apareciera en la carpeta: manda el registro (PP-DEC-21)
@@ -268,7 +268,7 @@ describe('modulos.mjs: límites y listado', () => {
     expect(r.salida).toContain('nucleo · activo · límites {"miembros":10}')
     expect(r.salida).toContain('correo · inactivo · límites {}')
     expect(r.salida).toContain('chat · planeado · límites {}')
-    expect(r.salida).toContain('inventario · planeado')
+    expect(r.salida).toContain('compras · planeado')
     expect(r.salida).toContain('viejo · fuera del registro · activo')
   })
 

@@ -1,0 +1,162 @@
+/* Existencias: solo lo que no da el shell. Tabla en escritorio, tarjetas en móvil */
+.inv-tarjetas {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.inv-tarjeta {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 8px;
+}
+.inv-linea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+/* Zona de clic mínima de 24 px en los enlaces que abren una fila */
+.page-inventario td a,
+.inv-tarjeta a,
+.inv-lista a {
+  display: inline-block;
+  min-height: 24px;
+  font-weight: 600;
+}
+.inv-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.inv-codigo {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.inv-marca {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.inv-mas {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+.inv-form {
+  display: grid;
+  gap: 10px;
+}
+.inv-form label {
+  display: grid;
+  gap: 4px;
+}
+.inv-fechas,
+.inv-acciones,
+.inv-nivel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 8px 0;
+}
+.inv-fechas label,
+.inv-nivel label {
+  display: grid;
+  gap: 4px;
+}
+.inv-nivel strong {
+  min-width: 10rem;
+}
+.inv-nivel input {
+  width: 8rem;
+}
+.inv-lista,
+.inv-opciones {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.inv-lista > li {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+}
+.inv-opciones {
+  display: grid;
+  gap: 4px;
+}
+.inv-opciones button {
+  width: 100%;
+  text-align: left;
+}
+.inv-datos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+}
+.inv-datos dt {
+  color: var(--text-muted);
+}
+.inv-datos dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.inv-contada {
+  width: 7rem;
+  text-align: right;
+}
+.inv-fila-error td {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+@media (max-width: 760px) {
+  .inv-tabla {
+    display: none;
+  }
+  .inv-tarjetas {
+    display: block;
+  }
+  .inv-datos {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .inv-datos dd {
+    margin-bottom: 8px;
+  }
+  /* Las líneas de un documento son una sola tabla: cada fila pasa a tarjeta */
+  .page-inventario .table.inv-lineas,
+  .page-inventario .inv-lineas tbody {
+    display: block;
+    width: 100%;
+  }
+  .page-inventario .inv-lineas thead {
+    display: none;
+  }
+  .page-inventario .inv-lineas tr {
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .page-inventario .inv-lineas td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+    text-align: right;
+  }
+  .page-inventario .inv-lineas td::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+    text-align: left;
+  }
+}

@@ -117,6 +117,21 @@ export const PERMISSIONS = [
     description: 'Crear, editar, archivar e importar productos, categorías y unidades del catálogo',
   },
   {
+    key: 'edit_inventario',
+    label: 'Editar existencias',
+    description: 'Crear, editar y borrar borradores de existencias, bodegas, niveles y vencimientos, e importar saldos iniciales (ver exige Ver Existencias)',
+  },
+  {
+    key: 'publicar_inventario',
+    label: 'Publicar existencias',
+    description: 'Publicar y anular documentos de existencias',
+  },
+  {
+    key: 'ver_costos',
+    label: 'Ver costos',
+    description: 'Ver el costo promedio y el valor de las existencias y escribir el costo de una entrada o de un conteo',
+  },
+  {
     key: 'edit_tender_offers',
     label: 'Editar oportunidades de licitación',
     description:

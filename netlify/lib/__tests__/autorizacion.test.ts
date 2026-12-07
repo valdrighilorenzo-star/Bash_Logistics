@@ -229,7 +229,7 @@ describe('puedeVerApp (regla v2: módulo activo y app_<slug>)', () => {
 
   it('inactivo, planeado o desconocido: nadie, ni el admin', () => {
     expect(puedeVerApp(activos, 'directorio', ['admin'], ['app_directorio'])).toBe(false)
-    expect(puedeVerApp([...activos, 'inventario'], 'inventario', ['admin'], [])).toBe(false)
+    expect(puedeVerApp([...activos, 'compras'], 'compras', ['admin'], [])).toBe(false)
     expect(puedeVerApp(activos, 'fantasma', ['admin'], ['app_fantasma'])).toBe(false)
   })
 })

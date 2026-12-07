@@ -36,13 +36,13 @@ describe('registro de módulos', () => {
     for (const s of SLUGS) expect(s).toMatch(KEBAB)
   })
 
-  it('trae el núcleo, disponible y sin dependencias; 5 activables y planeados los 9 sin esquema y los 7 ERP', () => {
+  it('trae el núcleo, disponible y sin dependencias; 6 activables y planeados los 9 sin esquema y 6 ERP', () => {
     const nucleo = moduloPorSlug(NUCLEO)
     expect(nucleo).toBeDefined()
     expect(nucleo?.estado).toBe('disponible')
     expect(nucleo?.depende).toEqual([])
-    expect(MODULOS.filter((m) => m.estado === 'disponible').map((m) => m.slug)).toEqual(['nucleo', 'ia', 'correo', 'productos', 'crm'])
-    expect(MODULOS.filter((m) => m.estado === 'planeado').map((m) => m.slug)).toEqual([...SIN_ESQUEMA, ...ERP])
+    expect(MODULOS.filter((m) => m.estado === 'disponible').map((m) => m.slug)).toEqual(['nucleo', 'ia', 'correo', 'productos', 'crm', 'inventario'])
+    expect(MODULOS.filter((m) => m.estado === 'planeado').map((m) => m.slug)).toEqual([...SIN_ESQUEMA, ...ERP.filter((s) => s !== 'inventario')])
   })
 
   // D-1 (PP-DEC-21): un módulo activable no puede prometer un esquema que no existe
@@ -69,6 +69,15 @@ describe('registro de módulos', () => {
     expect(estaActivo([], 'productos')).toBe(false)
   })
 
+  it('existencias declara sus cuatro permisos y sus diez tablas, y exige productos', () => {
+    const m = moduloPorSlug('inventario')!
+    expect(m).toMatchObject({ nombre: 'Existencias', estado: 'disponible', ruta: '/inventario', sql: '24-inventario.sql' })
+    expect(m.permisos.map((x) => x.clave)).toEqual(['app_inventario', 'edit_inventario', 'publicar_inventario', 'ver_costos'])
+    expect(m.tablas).toHaveLength(10)
+    expect(validarActivacion([], 'inventario').ok).toBe(false)
+    expect(validarActivacion(['productos'], 'inventario').ok).toBe(true)
+  })
+
   it('las dependencias duras de un módulo activable también son activables', () => {
     for (const m of MODULOS.filter((x) => x.estado === 'disponible')) {
       for (const d of dependenciasDe(m.slug)) expect(moduloPorSlug(d)?.estado, `${m.slug} → ${d}`).toBe('disponible')
@@ -85,7 +94,7 @@ describe('registro de módulos', () => {
     expect(moduloPorSlug('facturacion')?.integra).toEqual(['ventas', 'compras'])
   })
 
-  it('los ERP planeados declaran duro solo catálogo, terceros o facturas; lo demás es blando', () => {
+  it('los ERP declaran duro solo catálogo, terceros o facturas; lo demás es blando', () => {
     const duras = Object.fromEntries(ERP.map((s) => [s, moduloPorSlug(s)?.depende]))
     expect(duras).toEqual({
       inventario: ['productos'],
@@ -173,8 +182,8 @@ describe('helpers puros', () => {
   })
 
   it('validarActivacion rechaza un módulo planeado (ERP o sin esquema) o desconocido', () => {
-    expect(validarActivacion(['productos'], 'inventario').ok).toBe(false)
-    expect(validarActivacion(['productos'], 'inventario').errores[0]).toMatch(/planeado/)
+    expect(validarActivacion(['productos', 'crm'], 'compras').ok).toBe(false)
+    expect(validarActivacion(['productos', 'crm'], 'compras').errores[0]).toMatch(/planeado/)
     expect(validarActivacion([], 'calendario').errores).toEqual(['módulo planeado, todavía sin fase: calendario'])
     expect(validarActivacion(['productos'], 'cotizador').ok).toBe(false)
     expect(validarActivacion([], 'nada').errores[0]).toMatch(/desconocido/)

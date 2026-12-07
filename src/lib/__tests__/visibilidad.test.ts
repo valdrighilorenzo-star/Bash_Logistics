@@ -15,7 +15,7 @@ describe('puedeVerModulo (PP-VIS)', () => {
 
   it('el núcleo siempre; un planeado o desconocido nunca, aunque figure activo', () => {
     expect(puedeVerModulo('nucleo', null, null, [])).toBe(true)
-    expect(puedeVerModulo('inventario', ['admin'], ['app_inventario'], ['inventario'])).toBe(false)
+    expect(puedeVerModulo('compras', ['admin'], ['app_compras'], ['compras'])).toBe(false)
     expect(puedeVerModulo('ejemplo', ['admin'], ['app_ejemplo'], ['ejemplo'])).toBe(false)
   })
 

@@ -363,24 +363,33 @@ export const MODULOS: readonly Modulo[] = [
   // el modelo que se lee: el catálogo (productos) y los terceros (crm, hoy el
   // único lugar de clientes y proveedores); lo demás es blando (PP-DEC-22).
   // Una pyme de servicios activa facturación sin inventario ni compras.
-  // Existencias: el esquema (24-inventario.sql) ya está escrito y se ensaya
-  // con ensayar.mjs --simular; pasa a disponible con sus pantallas (paso 3
-  // de docs/modulos/inventario.md). En pantalla de Productos, «Inventario»
-  // es otro módulo: el slug inventario es este
   {
-    ...planeado('inventario', 'Existencias', ['productos'], ['compras', 'ventas']),
+    // Existencias (fase 0.7, docs/modulos/inventario.md). El slug «inventario»
+    // es este módulo; «Inventario» en pantalla es productos. Sin icono propio
+    // en el shell: usa el de productos.
+    slug: 'inventario',
+    nombre: 'Existencias',
+    icono: 'productos',
+    ruta: '/inventario',
+    estado: 'disponible',
     permisos: [
       { clave: 'app_inventario', etiqueta: 'Ver Existencias' },
       { clave: 'edit_inventario', etiqueta: 'Crear y editar documentos de existencias' },
       { clave: 'publicar_inventario', etiqueta: 'Publicar y anular documentos de existencias' },
       { clave: 'ver_costos', etiqueta: 'Ver costos' },
     ],
+    widgets: [],
+    acciones: [],
     tablas: [
       'inventario_bodegas', 'inventario_lotes', 'inventario_documentos', 'inventario_lineas',
       'inventario_lineas_costos', 'inventario_movimientos', 'inventario_movimientos_valor',
       'inventario_saldos', 'inventario_costos', 'inventario_niveles',
     ],
     sql: '24-inventario.sql',
+    depende: ['productos'],
+    integra: ['compras', 'ventas'],
+    conectores: [],
+    limites: {},
   },
   planeado('compras', 'Compras', ['productos', 'crm'], ['inventario']),
   planeado('ventas', 'Ventas', ['productos', 'crm'], ['cotizador', 'inventario']),

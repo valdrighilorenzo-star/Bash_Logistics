@@ -1400,11 +1400,11 @@ revoke all on table public.inventario_bodegas, public.inventario_lotes, public.i
 grant select on table public.inventario_bodegas, public.inventario_lotes, public.inventario_documentos, public.inventario_lineas,
                       public.inventario_lineas_costos, public.inventario_movimientos, public.inventario_movimientos_valor,
                       public.inventario_saldos, public.inventario_costos, public.inventario_niveles to authenticated, service_role;
-grant insert (codigo, nombre, archivado_en, creado_via) on table public.inventario_bodegas to authenticated;
+grant insert (id, codigo, nombre, archivado_en, creado_via) on table public.inventario_bodegas to authenticated;
 grant update (nombre, archivado_en) on table public.inventario_bodegas to authenticated;
 grant delete on table public.inventario_bodegas to authenticated;
 grant update (vencimiento) on table public.inventario_lotes to authenticated;
-grant insert (tipo, fecha, bodega_id, bodega_destino_id, referencia, notas, creado_via) on table public.inventario_documentos to authenticated;
+grant insert (id, tipo, fecha, bodega_id, bodega_destino_id, referencia, notas, creado_via) on table public.inventario_documentos to authenticated;
 grant update (fecha, bodega_id, bodega_destino_id, referencia, notas) on table public.inventario_documentos to authenticated;
 grant delete on table public.inventario_documentos to authenticated;
 grant insert (documento_id, orden, producto_id, unidad, cantidad, lote_codigo, lote_vencimiento, contada, creado_via)
