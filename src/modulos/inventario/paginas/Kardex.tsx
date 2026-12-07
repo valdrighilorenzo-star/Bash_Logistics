@@ -342,31 +342,50 @@ export default function Kardex() {
   const [activa, setActiva] = useState<PestanaKardex>('movimientos')
   const [exportando, setExportando] = useState(false)
   const seq = useRef(0)
+  // Una respuesta de otro producto o de una petición anterior se descarta
+  const seqProducto = useRef(0)
+  const seqNiveles = useRef(0)
+  const idVigente = useRef(id)
+  idVigente.current = id
 
   const cargarProducto = useCallback(() => {
+    const n = ++seqProducto.current
+    const vigente = () => n === seqProducto.current
     // Sin forma de uuid no existe: no se pregunta a la base
     if (!esUuid(id)) {
       setError(NO_EXISTE)
       return
     }
     setError(null)
-    leerProductoBasico(id).then(setProducto, (e) => setError((e as { code?: string }).code === 'PGRST116' ? NO_EXISTE : traducirError(e)))
+    leerProductoBasico(id).then(
+      (p) => vigente() && setProducto(p),
+      (e) => vigente() && setError((e as { code?: string }).code === 'PGRST116' ? NO_EXISTE : traducirError(e)),
+    )
     // La cantidad total y el costo, si fallan, quedan en «—»
     buscarSaldos(parametrosSaldos({ conCero: true }, 0, 200, id)).then(
-      (s) => setCantidad(sumar(s.map((x) => x.cantidad))),
-      () => setCantidad(null),
+      (s) => vigente() && setCantidad(sumar(s.map((x) => x.cantidad))),
+      () => vigente() && setCantidad(null),
     )
-    if (verCostos) leerCostoProducto(id).then(setCosto, () => setCosto(null))
+    if (verCostos)
+      leerCostoProducto(id).then(
+        (c) => vigente() && setCosto(c),
+        () => vigente() && setCosto(null),
+      )
   }, [id, verCostos])
 
   const cargarNiveles = useCallback(() => {
-    if (!esUuid(id)) return
+    // Un guardado puede terminar cuando ya se está viendo otro producto
+    if (!esUuid(id) || id !== idVigente.current) return
+    const n = ++seqNiveles.current
     leerNiveles(id).then(
-      (n) => {
-        setNiveles(n)
+      (filas) => {
+        if (n !== seqNiveles.current) return
+        setNiveles(filas)
         setErrorNiveles(null)
       },
-      (e) => setErrorNiveles(traducirError(e)),
+      (e) => {
+        if (n === seqNiveles.current) setErrorNiveles(traducirError(e))
+      },
     )
   }, [id])
 
@@ -375,6 +394,7 @@ export default function Kardex() {
     setCantidad(null)
     setCosto(null)
     setNiveles(null)
+    setErrorNiveles(null)
     setActiva('movimientos')
     cargarProducto()
     cargarNiveles()

@@ -5,7 +5,16 @@ const unidades = [
   { clave: 'und', nombre: 'Unidad' },
   { clave: 'caja', nombre: 'Caja' },
 ]
-const leer = (filas: string[][]) => mapear({ filas, unidades, separador: ',' })
+const leer = (filas: string[][], verCostos = true) => mapear({ filas, unidades, separador: ',', verCostos })
+
+describe('sin permiso para ver costos', () => {
+  it.each(['Costo unitario', 'Costo promedio'])('«%s» se ignora: ninguna fila lleva costo', (encabezado) => {
+    const m = leer([['Código', 'Cantidad', encabezado], ['A1', '2', '1.250,5'], ['A2', '1', 'abc']], false)
+    expect(m.costoIgnorado).toBe(true)
+    expect(m.filas.map((f) => f.datos.costo_unitario)).toEqual([null, null])
+    expect(m.filas.flatMap((f) => f.errores)).toEqual([])
+  })
+})
 
 describe('importador de saldos iniciales', () => {
   it('la plantilla se omite a sí misma y solo trae el costo con ver_costos', () => {

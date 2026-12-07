@@ -34,6 +34,8 @@ describe('fmtNumero', () => {
   it('formatea sin divisa', () => {
     expect(fmtNumero(1234)).toBe('1.234')
     expect(fmtNumero(-12.5, 2)).toBe('-12,50')
+    expect(fmtDinero(-1000, 'COP')).toBe('-COP $ 1.000')
+    expect(fmtDinero(-0.4, 'COP')).toBe('COP $ 0')
     expect(fmtNumero(null)).toBe('—')
   })
 })
@@ -88,7 +90,7 @@ describe('importe con moneda', () => {
   it('fmtImporte: formato es-CO con el código, — si el par no es válido', () => {
     expect(fmtImporte(1234567, 'COP')).toBe('COP $ 1.234.567')
     expect(fmtImporte('1234567.5', 'COP', 2)).toBe('COP $ 1.234.567,50')
-    expect(fmtImporte(-12.5, 'EUR', 2)).toBe('EUR € -12,50')
+    expect(fmtImporte(-12.5, 'EUR', 2)).toBe('-EUR € 12,50')
     expect(fmtImporte(1500, null)).toBe('—')
     expect(fmtImporte(null, 'COP')).toBe('—')
     expect(fmtImporte(1500, 'usd')).toBe('—')

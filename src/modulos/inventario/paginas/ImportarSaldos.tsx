@@ -121,6 +121,7 @@ export function ImportarSaldosVista(p: VistaProps) {
         {mapeo.omitidas > 0 && <li>Filas de ejemplo omitidas: {mapeo.omitidas}</li>}
         {estado.fase === 'vista' && <li>Ajustes por conteo: {estado.documentos}</li>}
       </ul>
+      {mapeo.costoIgnorado && <p className="small muted">La columna de costo se ignora: no tienes permiso para ver costos.</p>}
       {errores.length > 0 && (
         <details>
           <summary>Errores por fila ({errores.length})</summary>
@@ -230,7 +231,7 @@ export default function ImportarSaldos({
     setEstado({ fase: 'archivo', error: null, leyendo: true })
     try {
       await borrarVacios()
-      const mapeo = mapear({ filas: leerCsv(await archivo.text()), unidades, separador })
+      const mapeo = mapear({ filas: leerCsv(await archivo.text()), unidades, separador, verCostos })
       if (mapeo.error) {
         setEstado({ fase: 'archivo', error: mapeo.error, leyendo: false })
         return

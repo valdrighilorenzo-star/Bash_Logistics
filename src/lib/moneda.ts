@@ -54,7 +54,10 @@ export function fmtDinero(n: unknown, moneda?: string | null, decimales = 0): st
   if (v === null) return '—'
   const cod = moneda || 'USD'
   const sim = MONEDAS[cod]
-  return `${cod}${sim ? ` ${sim}` : ''} ${fmtNumero(v, decimales)}`
+  // El signo va delante de la moneda: «-COP $ 1.000», no «COP $ -1.000»
+  const visible = decimales === 0 ? Math.round(v) : Number(v.toFixed(decimales))
+  const signo = visible < 0 ? '-' : ''
+  return `${signo}${cod}${sim ? ` ${sim}` : ''} ${fmtNumero(Math.abs(v), decimales)}`
 }
 
 // Importe con moneda (PP-DEC-24, docs/esquema.md): en la base son dos

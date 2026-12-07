@@ -225,7 +225,7 @@ export function DocumentoVista(p: VistaProps) {
       ) : (
         <>
           <p className="small muted">
-            {lineas.length} líneas{sinContar > 0 ? ` · ${sinContar} sin contar` : ''}
+            {lineas.length} {lineas.length === 1 ? 'línea' : 'líneas'}{sinContar > 0 ? ` · ${sinContar} sin contar` : ''}
           </p>
           <table className="table inv-lineas">
             <thead>

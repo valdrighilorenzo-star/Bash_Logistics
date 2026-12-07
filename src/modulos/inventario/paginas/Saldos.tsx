@@ -111,7 +111,7 @@ export function SaldosVista(p: VistaProps) {
         )
       ) : (
         <>
-          <p className="small muted">{p.total.toLocaleString('es-CO')} filas</p>
+          <p className="small muted">{p.total.toLocaleString('es-CO')} {p.total === 1 ? 'fila' : 'filas'}</p>
           <div className="table-scroll inv-tabla">
             <table className="table">
               <thead>

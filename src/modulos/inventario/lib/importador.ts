@@ -45,7 +45,7 @@ export type FilaRpc = {
 
 export type FilaMapeada = { fila: number; codigo: string; lote: string | null; errores: string[]; datos: FilaRpc }
 
-export type Mapeo = { error: string | null; filas: FilaMapeada[]; omitidas: number }
+export type Mapeo = { error: string | null; filas: FilaMapeada[]; omitidas: number; costoIgnorado?: boolean }
 
 /** Plantilla con una fila de ejemplo que la importación omite. */
 export function plantilla(verCostos: boolean): string[][] {
@@ -77,7 +77,7 @@ function decimal(v: string, separador: SeparadorDecimal, decimales: number): str
   return enteros.length > 12 || dec.length > decimales ? null : n
 }
 
-export function mapear(e: { filas: string[][]; unidades: { clave: string; nombre: string }[]; separador: SeparadorDecimal }): Mapeo {
+export function mapear(e: { filas: string[][]; unidades: { clave: string; nombre: string }[]; separador: SeparadorDecimal; verCostos: boolean }): Mapeo {
   const vacio = { filas: [], omitidas: 0 }
   if (e.filas.length === 0) return { error: 'El archivo está vacío', ...vacio }
   if (e.filas.length - 1 > TOPE_FILAS) return { error: `El archivo supera ${TOPE_FILAS.toLocaleString('es-CO')} filas`, ...vacio }
@@ -128,7 +128,8 @@ export function mapear(e: { filas: string[][]; unidades: { clave: string; nombre
     const venceTxt = celda('vencimiento')
     const vencimiento = venceTxt ? leerFecha(venceTxt) : null
     if (venceTxt && !vencimiento) errores.push(`Fecha de vencimiento no válida: ${venceTxt}`)
-    const costoTxt = celda('costo_unitario')
+    // Sin permiso la base rechaza el costo y aborta la importación: no se lee
+    const costoTxt = e.verCostos ? celda('costo_unitario') : ''
     const costo = costoTxt ? decimal(costoTxt, e.separador, 4) : null
     if (costoTxt && costo === null) errores.push(`Costo no válido: ${costoTxt}`)
     const num = r + 1
@@ -141,7 +142,7 @@ export function mapear(e: { filas: string[][]; unidades: { clave: string; nombre
     })
   }
   marcarRepetidos(salida)
-  return { error: null, filas: salida, omitidas }
+  return { error: null, filas: salida, omitidas, costoIgnorado: !e.verCostos && mapa.costo_unitario !== undefined }
 }
 
 /** El mismo código y lote en el archivo entero: todas las implicadas quedan con error. */
