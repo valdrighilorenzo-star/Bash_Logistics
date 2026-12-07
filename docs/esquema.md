@@ -121,6 +121,43 @@ La fecha de bloqueo es el último día cerrado: nada se publica ni se anula con 
 - Cerrar y publicar no se cruzan: `bloqueo_exigir` toma un bloqueo asesor compartido hasta el fin de la transacción y `bloqueos_sellar` el exclusivo de la misma llave.
 - Solo existe el ámbito `global`; el de impuestos lo añade Facturación en un `09e`.
 
+## Terceros en los documentos
+
+Toda tabla de Compras, Ventas o Facturación que nombre un tercero se crea en el archivo de su módulo y luego llama a una de las dos formas (diseño en `docs/modulos/terceros.md`, 2.6; comprobaciones 43 a 48 de `verificar.sql` y sección 23 de la simulación):
+
+```sql
+select public.terceros_aplicar_referencia('public.<tabla>', '<modulo>');                          -- obligatoria
+select public.terceros_aplicar_referencia('public.<tabla>', '<modulo>', p_obligatoria => false);  -- opcional
+```
+
+La función (`25-terceros.sql`, solo la ejecuta el dueño) añade lo que falte, pone la llave `on delete restrict`, el índice `<tabla>_tercero_idx` y el trigger `terceros_referencia_preparar`:
+
+| Columna del documento | Qué |
+|---|---|
+| `tercero_id uuid` | Llave a `terceros(id)`: un tercero con documentos no se borra, se archiva. `not null` si es obligatoria |
+| `tercero_nombre` | Copia del nombre; `not null` si es obligatoria |
+| `tercero_tipo_documento`, `tercero_numero_documento`, `tercero_dv` | Copia de la identificación; el tipo y el número son `not null` si es obligatoria |
+
+- En la opcional, el check `<tabla>_tercero_copia_check` exige que sin tercero no haya copias. El modo no cambia después: volver a llamar con el otro falla (`terceros_referencia_modo`).
+- Las copias se escriben en el alta y al cambiar de tercero; lo que mande el cliente se ignora. Corregir el tercero no cambia lo ya escrito. Poner `tercero_nombre` en nulo refresca la copia.
+- Un tercero archivado no entra en un alta ni en un cambio de tercero (`terceros_archivado`).
+- **Copia cerrada fuera de borrador.** Cambiar de tercero o refrescar la copia solo se admite en borrador. En una tabla registrada en `estados_entidades` lo cierra el trigger (`terceros_referencia_cerrada`); en una sin máquina de estados lo tiene que cerrar el módulo, y la comprobación 47 la marca con AVISO.
+- La publicación que quiera llevar los datos del día refresca la copia antes de `aplicar_transicion`.
+- Una sola referencia por tabla, con la columna `tercero_id`.
+- El rol de cliente o proveedor lo asegura la función `security definer` que publica el documento, con `terceros_rol_asegurar(tercero, rol)`.
+
+## Funciones exentas del freno de auditoría
+
+`audit_log_freno()` limita a 300 por hora y miembro las filas de auditoría de origen `cliente`. Las funciones de lote que escriben la suya con la sesión están en una lista de exentas, reconocidas por la pila de llamadas. La lista nace en `02b-auditoria-freno.sql` y la vigente es la de `02d-auditoria-exentas.sql`: `aplicar_transicion`, `crm_exportar`, `productos_importar`, `terceros_importar` y `terceros_exportar`.
+
+Para añadir una:
+
+1. Un archivo nuevo del núcleo (`02` con la letra siguiente), con bloque 0 que exija el anterior, que redefina `audit_log_freno()` con el cuerpo vigente idéntico salvo el `case`, donde suma la acción y la firma de la función, y con su verificación final. Un archivo aplicado no se edita.
+2. El archivo del módulo que trae la función exige ese archivo en su bloque 0.
+3. Se actualizan las pruebas del freno en `esquema.test.ts` (la lista esperada y los archivos donde buscan la definición vigente; exigen que toda función que escribe auditoría de cliente esté en la lista) y la simulación prueba la exención. La comprobación 28 de `verificar.sql` saca la lista de la función vigente.
+
+Las filas de una función exenta no tienen tope: la función exige su propio permiso.
+
 ## Libro de existencias
 
 Las existencias se mueven solo por documentos publicados (`24-inventario.sql`; diseño en `docs/modulos/inventario.md`).

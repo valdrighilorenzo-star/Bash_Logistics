@@ -45,3 +45,14 @@ El código, la interfaz y los documentos usan el término canónico. La columna 
 | Costo promedio | Valor de las existencias de un producto dividido entre su cantidad | costo unitario (es del movimiento) |
 | Fecha de bloqueo | Último día cerrado: nada se publica ni se anula con fecha igual o anterior | cierre contable (es BL-69b) |
 | Mínimo y máximo | Niveles por producto y bodega que marcan la lista de saldos | punto de pedido |
+| Tercero | Persona natural o jurídica con la que la empresa compra, vende o se relaciona (`terceros`) | cliente o proveedor para el tercero mismo; contacto; empresa (en el código) |
+| Rol (del tercero) | Cliente o proveedor: lo que el tercero es para la empresa, con su condición de pago | tipo de tercero, categoría |
+| Naturaleza | Persona natural o persona jurídica | tipo de persona (en el código), clase |
+| Tipo de documento | CC, CE, TI, NIT, pasaporte, PEP, PPT, NIT de otro país o documento extranjero | tipo de identificación (en el código) |
+| Número de documento | El número sin puntos, espacios ni DV | NIT (salvo cuando el tipo lo es), cédula (en general) |
+| Dígito de verificación (DV) | Cifra de control del NIT calculada con el módulo 11 de la DIAN | dígito de control |
+| Razón social | Nombre legal de una persona jurídica | nombre de la empresa (en el código) |
+| Nombre comercial | Nombre con que se conoce al tercero, si difiere del legal | marca, alias |
+| Contacto (del tercero) | Persona a quien se llama o escribe en nombre del tercero | contacto del CRM (es otra tabla) |
+| Vínculo | Relación uno a uno entre un tercero y una cuenta del CRM | sincronización, enlace (en el código) |
+| Condición de pago | Plazo en días para pagar; 0 es contado | crédito, plazo (en el código) |
