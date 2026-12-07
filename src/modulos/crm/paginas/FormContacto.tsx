@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import Dialogo from '../../../components/Dialogo'
+import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
 import { limpiarCampos, validarCampos, validarValor } from '../lib/campos'
 import { guardarContacto, traducirError } from '../lib/datos'
 import type { AjustesCrm, CampoDef, Contacto } from '../lib/tipos'
@@ -81,6 +81,7 @@ export default function FormContacto({
       onClose={onClose}
       onSubmit={enviar}
       sucio={() => JSON.stringify(f) !== original.current}
+      guardando={guardando}
       focoInicial={nombreRef}
     >
       <div className="crm-form">
@@ -138,9 +139,7 @@ export default function FormContacto({
         )}
       </div>
       <div className="form-actions">
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Cancelar
-        </button>
+        <BotonCancelar />
         <button type="submit" className="btn-primary" disabled={guardando}>
           {guardando ? 'Guardando…' : 'Guardar'}
         </button>

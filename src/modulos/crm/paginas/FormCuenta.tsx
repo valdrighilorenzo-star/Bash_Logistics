@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import Dialogo from '../../../components/Dialogo'
+import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
 import { etapasOrdenadas } from '../lib/catalogos'
 import { limpiarCampos, validarCampos, validarValor } from '../lib/campos'
 import { crearCuenta, editarCuenta, traducirError, type CambiosCuenta, type Responsable } from '../lib/datos'
@@ -122,6 +122,7 @@ export default function FormCuenta({
       onClose={onClose}
       onSubmit={enviar}
       sucio={() => JSON.stringify(f) !== original.current}
+      guardando={guardando}
       focoInicial={nombreRef}
       className="modal-ancho"
     >
@@ -207,9 +208,7 @@ export default function FormCuenta({
         )}
       </div>
       <div className="form-actions">
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Cancelar
-        </button>
+        <BotonCancelar />
         <button type="submit" className="btn-primary" disabled={guardando}>
           {guardando ? 'Guardando…' : 'Guardar'}
         </button>

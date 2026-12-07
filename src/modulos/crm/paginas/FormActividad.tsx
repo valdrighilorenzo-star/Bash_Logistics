@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import Dialogo from '../../../components/Dialogo'
+import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
 import { guardarActividad, traducirError } from '../lib/datos'
 import type { Actividad, Contacto, TipoActividad } from '../lib/tipos'
 import { TIPOS_ACTIVIDAD, textoNulo } from '../lib/vistas'
@@ -68,6 +68,7 @@ export default function FormActividad({
       onClose={onClose}
       onSubmit={enviar}
       sucio={() => JSON.stringify(f) !== original.current}
+      guardando={guardando}
       focoInicial={asuntoRef}
     >
       <div className="crm-form">
@@ -113,9 +114,7 @@ export default function FormActividad({
         )}
       </div>
       <div className="form-actions">
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Cancelar
-        </button>
+        <BotonCancelar />
         <button type="submit" className="btn-primary" disabled={guardando}>
           {guardando ? 'Guardando…' : 'Guardar'}
         </button>

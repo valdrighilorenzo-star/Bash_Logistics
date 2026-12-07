@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import CabeceraAdmin from './CabeceraAdmin'
+import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonFilas } from '../../components/Skeleton'
 import { supabase } from '../../lib/supabase'
 
@@ -46,6 +47,7 @@ export default function AuditTab() {
       return
     }
     const rows = (data ?? []) as AuditEntry[]
+    setError(null)
     setEntries((prev) => (before === undefined || !prev ? rows : [...prev, ...rows]))
     setHasMore(rows.length === PAGE)
   }
@@ -89,7 +91,16 @@ export default function AuditTab() {
         </label>
       </CabeceraAdmin>
 
-      {error && <p className="alert">{error}</p>}
+      {error && (
+        <ErrorCarga
+          causa={error}
+          alReintentar={() => {
+            setError(null)
+            setEntries(null)
+            void load()
+          }}
+        />
+      )}
 
       <div className="table-scroll">
         <table className="table">

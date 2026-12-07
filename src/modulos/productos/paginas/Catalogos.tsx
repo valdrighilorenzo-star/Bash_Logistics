@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import CabeceraPagina from '../../../components/CabeceraPagina'
 import Dialogo from '../../../components/Dialogo'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import Pestanas, { PanelPestana } from '../../../components/Pestanas'
 import { SkeletonLineas } from '../../../components/Skeleton'
@@ -38,13 +39,14 @@ type VistaProps = {
   alNuevaUnidad: () => void
   alEditarUnidad: (u: Unidad) => void
   alArchivarUnidad: (u: Unidad) => void
+  alReintentar?: () => void
 }
 
 export function CatalogosVista(p: VistaProps) {
   const nodos = aplanar(p.catalogos.categorias)
   const unidades = [...p.catalogos.unidades].sort((a, b) => Number(!!a.archivado_en) - Number(!!b.archivado_en) || a.nombre.localeCompare(b.nombre, 'es'))
   let cuerpo
-  if (p.error) cuerpo = <EstadoVacio causa={p.error} />
+  if (p.error) cuerpo = <ErrorCarga causa={p.error} alReintentar={p.alReintentar} />
   else if (!p.cargados) cuerpo = <SkeletonLineas n={6} />
   else if (p.activa === 'categorias')
     cuerpo =
@@ -320,6 +322,7 @@ export default function Catalogos() {
         catalogos={catalogos}
         cargados={cargados}
         error={error}
+        alReintentar={() => void recargar()}
         activa={activa}
         puedeEditar={puedeEditar}
         alCambiar={setActiva}

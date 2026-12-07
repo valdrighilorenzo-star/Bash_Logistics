@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import CabeceraAdmin from './CabeceraAdmin'
 import InvitarMiembro from './InvitarMiembro'
+import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonLista } from '../../components/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { logAction } from '../../lib/audit'
@@ -40,7 +41,8 @@ export default function MembersTab() {
   const [profiles, setProfiles] = useState<Profile[] | null>(null)
   const [roles, setRoles] = useState<RoleDef[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [savingId, setSavingId] = useState<string | null>(null)
+  const [errorCarga, setErrorCarga] = useState<string | null>(null)
+  const [savingId,setSavingId] = useState<string | null>(null)
   // Detalle del acceso resultante (unión de permisos) expandido por miembro
   const [openAccess, setOpenAccess] = useState<string | null>(null)
   // Edición del nombre de un miembro (solo admin)
@@ -48,10 +50,13 @@ export default function MembersTab() {
 
   function load() {
     fetchProfiles()
-      .then(setProfiles)
+      .then((p) => {
+        setProfiles(p)
+        setErrorCarga(null)
+      })
       .catch(() => {
         setProfiles((p) => p ?? [])
-        setError('No se pudo cargar la lista de miembros.')
+        setErrorCarga('No se pudo cargar la lista de miembros.')
       })
   }
 
@@ -171,7 +176,7 @@ export default function MembersTab() {
     <section>
       <CabeceraAdmin
         titulo={
-          profiles === null ? 'Miembros' : `${nMiembros} ${nMiembros === 1 ? 'miembro' : 'miembros'}`
+          profiles === null || (errorCarga && nMiembros === 0) ? 'Miembros' : `${nMiembros} ${nMiembros === 1 ? 'miembro' : 'miembros'}`
         }
         ayuda={ayuda}
       >
@@ -191,6 +196,7 @@ export default function MembersTab() {
         />
       )}
       {error && <p className="alert">{error}</p>}
+      {errorCarga && <ErrorCarga causa={errorCarga} alReintentar={load} />}
 
       {profiles === null && <SkeletonLista n={4} avatar={false} lineas={2} />}
       <div className="member-cards">

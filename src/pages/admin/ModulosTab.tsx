@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonLineas } from '../../components/Skeleton'
 import { cifraDestacada, filasDeModulos, type Consumo, type FilaBase, type FilaModulo } from '../../lib/consumo'
 import { llamarProxy } from '../../lib/proxy'
@@ -95,6 +96,8 @@ export default function ModulosTab() {
   const [filas, setFilas] = useState<FilaModulo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [conectores, setConectores] = useState<Record<string, string> | null>(null)
+  const [errorCarga, setErrorCarga] = useState<string | null>(null)
+  const [intento, setIntento] = useState(0)
 
   useEffect(() => {
     let vivo = true
@@ -109,8 +112,7 @@ export default function ModulosTab() {
       ])
       if (!vivo) return
       if (mods.error) {
-        setError('No se pudieron leer los módulos de la instalación.')
-        setFilas([])
+        setErrorCarga('No se pudieron leer los módulos de la instalación.')
         return
       }
       // Sin consumo (RPC caída) los límites se listan sin cifra
@@ -120,7 +122,7 @@ export default function ModulosTab() {
     return () => {
       vivo = false
     }
-  }, [])
+  }, [intento])
 
   return (
     <section>
@@ -130,7 +132,20 @@ export default function ModulosTab() {
           {error}
         </p>
       )}
-      {filas === null ? <SkeletonLineas n={6} /> : <ModulosVista filas={filas} conectores={conectores} />}
+      {errorCarga ? (
+        <ErrorCarga
+          causa={errorCarga}
+          alReintentar={() => {
+            setErrorCarga(null)
+            setError(null)
+            setIntento((x) => x + 1)
+          }}
+        />
+      ) : filas === null ? (
+        <SkeletonLineas n={6} />
+      ) : (
+        <ModulosVista filas={filas} conectores={conectores} />
+      )}
     </section>
   )
 }

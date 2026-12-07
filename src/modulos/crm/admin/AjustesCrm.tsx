@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import EstadoVacio from '../../../components/EstadoVacio'
+import ErrorCarga from '../../../components/ErrorCarga'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
 import CabeceraAdmin from '../../../pages/admin/CabeceraAdmin'
@@ -137,10 +137,12 @@ export default function AjustesCrm() {
   const [guardando, setGuardando] = useState(false)
   const recargarCampos = () => leerCampos().then(setCampos, (e) => setError(traducirError(e)))
 
-  useEffect(() => {
+  const cargar = () => {
+    setError(null)
     leerAjustesCrm().then(setAjustes, (e) => setError(traducirError(e)))
     void recargarCampos()
-  }, [])
+  }
+  useEffect(cargar, [])
 
   const errores = ajustes ? validarAjustes(ajustes) : []
 
@@ -165,7 +167,7 @@ export default function AjustesCrm() {
         </button>
       </CabeceraAdmin>
       {error ? (
-        <EstadoVacio causa={error} />
+        <ErrorCarga causa={error} alReintentar={cargar} />
       ) : !ajustes ? (
         <SkeletonLineas n={6} />
       ) : (
@@ -173,7 +175,7 @@ export default function AjustesCrm() {
       )}
       <h3>Campos personalizados</h3>
       {campos === null ? (
-        <SkeletonLineas n={3} />
+        !error && <SkeletonLineas n={3} />
       ) : (
         <>
           {campos.map((c) => (

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Avatar from '../../components/Avatar'
+import ErrorCarga from '../../components/ErrorCarga'
 import InfoI from '../../components/InfoI'
 import CabeceraAdmin from './CabeceraAdmin'
 import { SkeletonFilas, SkeletonTarjetas } from '../../components/Skeleton'
@@ -71,6 +72,7 @@ export default function UsoTab() {
   const [servicio, setServicio] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [orden, setOrden] = useState<Orden>('minutos')
+  const [intento, setIntento] = useState(0)
   const [elegido, setElegido] = useState<string | null>(null)
   const botonVerRef = useRef<HTMLButtonElement | null>(null)
   const tituloPerfilRef = useRef<HTMLHeadingElement | null>(null)
@@ -106,7 +108,7 @@ export default function UsoTab() {
     return () => {
       cancelado = true
     }
-  }, [rango])
+  }, [rango, intento])
 
   const resumen = useMemo(
     () => resumirUso(filas ?? [], acciones, apps, { excluir: conServicio ? [] : servicio }),
@@ -127,7 +129,14 @@ export default function UsoTab() {
     if (perfilElegido) tituloPerfilRef.current?.focus()
   }, [perfilElegido])
 
-  if (error) return <p className="alert">{error}</p>
+  if (error) {
+    return (
+      <section>
+        <CabeceraAdmin titulo="Uso del portal" />
+        <ErrorCarga causa={error} alReintentar={() => setIntento((x) => x + 1)} />
+      </section>
+    )
+  }
 
   const encabezado = (clave: Orden, texto: string) => (
     <th aria-sort={orden === clave ? 'descending' : 'none'}>

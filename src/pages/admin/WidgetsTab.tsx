@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import CabeceraAdmin from './CabeceraAdmin'
 import { fetchAllWidgets, fetchRoles, updateWidget } from '../../lib/data'
+import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonFilas } from '../../components/Skeleton'
 import { logAction } from '../../lib/audit'
 import { esWidgetId } from '../../lib/widgets'
@@ -27,16 +28,17 @@ export default function WidgetsTab() {
   const [form, setForm] = useState<Omit<PortalWidget, 'id'> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [errorCarga, setErrorCarga] = useState<string | null>(null)
 
   function load() {
     fetchAllWidgets()
       .then((w) => {
         setWidgets(w.filter((x) => esWidgetId(x.id)))
-        setError(null)
+        setErrorCarga(null)
       })
       .catch(() => {
         setWidgets((w) => w ?? [])
-        setError('No se pudieron cargar los widgets. ¿Está aplicada la migración 30?')
+        setErrorCarga('No se pudieron cargar los widgets. ¿Está aplicada la migración 30?')
       })
     fetchRoles()
       .then((r) => setRoleNames(r.map((x) => x.name)))
@@ -166,6 +168,8 @@ export default function WidgetsTab() {
         </p>
       )}
 
+      {errorCarga && <ErrorCarga causa={errorCarga} alReintentar={load} />}
+
       <div className="table-scroll">
         <table className="table">
           <thead>
@@ -198,7 +202,7 @@ export default function WidgetsTab() {
                 </td>
               </tr>
             ))}
-            {widgets?.length === 0 && !error && (
+            {widgets?.length === 0 && !errorCarga && (
               <tr>
                 <td colSpan={5} className="muted">
                   Sin widgets registrados. Ejecuta la migración 30 para sembrarlos.

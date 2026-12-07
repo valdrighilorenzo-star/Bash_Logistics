@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import BarraFiltros from '../../../components/BarraFiltros'
 import CabeceraPagina from '../../../components/CabeceraPagina'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import Resumen from '../../../components/Resumen'
 import { SkeletonFilas, SkeletonLista } from '../../../components/Skeleton'
@@ -41,6 +42,7 @@ type VistaProps = {
   alBuscar: (q: string) => void
   alFiltrar: (id: keyof FiltrosCrm, valor: string) => void
   alLimpiar: () => void
+  alReintentar?: () => void
   alNueva: () => void
   alImportar: () => void
   alExportar: () => void
@@ -102,7 +104,7 @@ export function CuentasVista(p: VistaProps) {
       />
 
       <Resumen
-        destacado={{ label: 'Cuentas', valor: p.cuentas === null ? null : p.total.toLocaleString('es-CO') }}
+        destacado={{ label: 'Cuentas', valor: p.cuentas === null || p.error ? null : p.total.toLocaleString('es-CO') }}
         cuentas={contadoresEtapa(p.ajustes, p.conteo, p.filtros.etapa)}
         alFiltrar={(par) => {
           const f = partirFiltro(par)
@@ -110,7 +112,9 @@ export function CuentasVista(p: VistaProps) {
         }}
       />
 
-      {p.cuentas === null ? (
+      {p.error ? (
+        <ErrorCarga causa={p.error} alReintentar={p.alReintentar} />
+      ) : p.cuentas === null ? (
         // Las filas del esqueleto van dentro de la tabla; en móvil, donde no hay tabla, bloques
         <>
           <div className="table-scroll crm-tabla">
@@ -127,13 +131,11 @@ export function CuentasVista(p: VistaProps) {
         </>
       ) : p.cuentas.length === 0 ? (
         <EstadoVacio
-          causa={p.error ?? 'No hay cuentas con estos filtros.'}
+          causa="No hay cuentas con estos filtros."
           accion={
-            p.error ? undefined : (
-              <button type="button" className="btn-ghost" onClick={p.alLimpiar}>
-                Limpiar filtros
-              </button>
-            )
+            <button type="button" className="btn-ghost" onClick={p.alLimpiar}>
+              Limpiar filtros
+            </button>
           }
         />
       ) : (
@@ -273,6 +275,7 @@ export default function Cuentas() {
           setBusqueda('')
           cambiar(FILTROS_VACIOS)
         }}
+        alReintentar={() => setRecarga((x) => x + 1)}
         alNueva={() => setDialogo('nueva')}
         alImportar={() => setDialogo('importar')}
         alExportar={() => setDialogo('exportar')}

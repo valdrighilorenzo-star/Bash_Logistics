@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import CabeceraPagina from '../../../components/CabeceraPagina'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import Pestanas, { PanelPestana } from '../../../components/Pestanas'
 import { SkeletonLineas } from '../../../components/Skeleton'
@@ -18,6 +19,7 @@ import {
   type ContactoConCuenta,
   type Responsable,
 } from '../lib/datos'
+import { CONTACTO_NO_EXISTE, errorIdFicha, errorLecturaFicha } from '../lib/ficha'
 import type { AjustesCrm, CampoDef } from '../lib/tipos'
 import FormContacto from './FormContacto'
 import { ActividadesPanel, HistorialPanel } from './Paneles'
@@ -42,6 +44,7 @@ export default function FichaContacto() {
   const [defs, setDefs] = useState<CampoDef[]>([])
   const [responsables, setResponsables] = useState<Responsable[]>([])
   const [editando, setEditando] = useState(false)
+  const [intento, setIntento] = useState(0)
   const puedeEditar = hasPerm('edit_crm')
   const esAdmin = !!profile?.roles.includes('admin')
 
@@ -53,15 +56,23 @@ export default function FichaContacto() {
 
   useEffect(() => {
     setC(null)
-    setError(null)
-    leerContacto(id).then(setC, (e) => setError(traducirError(e)))
-  }, [id])
+    const errorId = errorIdFicha(id, CONTACTO_NO_EXISTE)
+    setError(errorId)
+    if (errorId) return
+    leerContacto(id).then(setC, (e) => setError(errorLecturaFicha(e, CONTACTO_NO_EXISTE)))
+  }, [id, intento])
 
   if (!c) {
     return (
       <div className="page page-crm">
         <CabeceraPagina titulo="Contacto" />
-        {error ? <EstadoVacio causa={error} accion={<Link to="/crm/contactos" className="btn-ghost">Volver a contactos</Link>} /> : <SkeletonLineas n={6} />}
+        {!error ? (
+          <SkeletonLineas n={6} />
+        ) : error === CONTACTO_NO_EXISTE ? (
+          <EstadoVacio causa={error} accion={<Link to="/crm/contactos" className="btn-ghost">Volver a contactos</Link>} />
+        ) : (
+          <ErrorCarga causa={error} alReintentar={() => setIntento((x) => x + 1)} />
+        )}
       </div>
     )
   }

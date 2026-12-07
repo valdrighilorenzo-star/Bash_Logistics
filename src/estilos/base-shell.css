@@ -167,6 +167,12 @@
   cursor: help;
   user-select: none;
 }
+/* Zona de clic de 24 px sin agrandar el círculo (WCAG 2.5.8) */
+.info-i::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
 .info-i[aria-label]:focus:not([data-cerrado])::after {
   content: attr(aria-label);
   position: absolute;

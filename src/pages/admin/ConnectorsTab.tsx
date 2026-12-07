@@ -307,7 +307,10 @@ export default function ConnectorsTab() {
 
       {errorCarga && (
         <p ref={avisoCarga} className="alert" tabIndex={-1}>
-          {errorCarga}
+          {errorCarga}{' '}
+          <button type="button" className="btn-ghost btn-small" onClick={load}>
+            Reintentar
+          </button>
         </p>
       )}
       {errorFila && (

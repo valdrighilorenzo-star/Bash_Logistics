@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
@@ -31,14 +32,15 @@ export function ActividadesPanel({
   const [lista, setLista] = useState<Actividad[] | null>(null)
   const [editando, setEditando] = useState<Actividad | 'nueva' | null>(null)
   const [recarga, setRecarga] = useState(0)
+  const [errorCarga, setErrorCarga] = useState<string | null>(null)
 
   useEffect(() => {
     setLista(null)
-    leerActividades(contactoId ? { contacto_id: contactoId } : { cuenta_id: cuentaId ?? undefined }).then(setLista, (e) => {
-      setLista([])
-      avisar(traducirError(e), 'error')
-    })
-  }, [cuentaId, contactoId, recarga, avisar])
+    setErrorCarga(null)
+    leerActividades(contactoId ? { contacto_id: contactoId } : { cuenta_id: cuentaId ?? undefined }).then(setLista, (e) =>
+      setErrorCarga(traducirError(e)),
+    )
+  }, [cuentaId, contactoId, recarga])
 
   const propia = (a: Actividad) => esAdmin || (puedeEditar && a.autor_id === usuarioId)
   const autor = (id: string | null) => responsables.find((r) => r.id === id)?.nombre ?? '—'
@@ -52,7 +54,9 @@ export function ActividadesPanel({
           </button>
         </div>
       )}
-      {lista === null ? (
+      {errorCarga ? (
+        <ErrorCarga causa={errorCarga} alReintentar={() => setRecarga((x) => x + 1)} />
+      ) : lista === null ? (
         <SkeletonLineas n={4} />
       ) : lista.length === 0 ? (
         <EstadoVacio causa="Sin actividades registradas." />
@@ -112,14 +116,15 @@ const OPERACION: Record<Cambio['operacion'], string> = { insert: 'Creación', up
 export function HistorialPanel({ entidad, id, responsables }: { entidad: 'cuenta' | 'contacto'; id: string; responsables: Responsable[] }) {
   const [lista, setLista] = useState<Cambio[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [intento, setIntento] = useState(0)
   useEffect(() => {
-    leerHistorial(entidad, id).then(setLista, (e) => {
-      setLista([])
-      setError(traducirError(e))
-    })
-  }, [entidad, id])
+    setLista(null)
+    setError(null)
+    leerHistorial(entidad, id).then(setLista, (e) => setError(traducirError(e)))
+  }, [entidad, id, intento])
+  if (error) return <ErrorCarga causa={error} alReintentar={() => setIntento((x) => x + 1)} />
   if (lista === null) return <SkeletonLineas n={4} />
-  if (lista.length === 0) return <EstadoVacio causa={error ?? 'Sin cambios registrados.'} />
+  if (lista.length === 0) return <EstadoVacio causa="Sin cambios registrados." />
   return (
     <ul className="crm-lista">
       {lista.map((c) => (

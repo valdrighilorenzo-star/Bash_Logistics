@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
@@ -27,6 +28,7 @@ type VistaProps = {
   alActivarMfa: () => void
   alGuardar: (d: DatosSalud) => void
   alRegistrarConsentimiento: () => void
+  alReintentar?: () => void
 }
 
 export function SaludVista(p: VistaProps) {
@@ -45,7 +47,7 @@ export function SaludVista(p: VistaProps) {
       />
     )
   }
-  if (p.error) return <EstadoVacio causa={p.error} />
+  if (p.error) return <ErrorCarga causa={p.error} alReintentar={p.alReintentar} />
   if (p.datos === null || borrador === null) return <SkeletonLineas n={5} />
 
   const editable = p.puedeEditar && p.vigente
@@ -113,9 +115,11 @@ export default function SaludPanel({
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
   const vivo = useRef(true)
+  const [intento, setIntento] = useState(0)
 
   useEffect(() => {
     vivo.current = true
+    setError(null)
     if (aal2) {
       saludLeer(cuentaId).then(
         (d) => vivo.current && setDatos(d),
@@ -126,7 +130,7 @@ export default function SaludPanel({
       vivo.current = false
       setDatos(null)
     }
-  }, [cuentaId, aal2])
+  }, [cuentaId, aal2, intento])
 
   async function guardar(d: DatosSalud) {
     setGuardando(true)
@@ -148,6 +152,7 @@ export default function SaludPanel({
       vigente={vigente}
       datos={datos}
       error={error}
+      alReintentar={() => setIntento((x) => x + 1)}
       guardando={guardando}
       alActivarMfa={alActivarMfa}
       alGuardar={guardar}

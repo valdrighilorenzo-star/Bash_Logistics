@@ -123,7 +123,7 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--pal-radio-xs);
   padding: 0.1rem 0.35rem;
-  font-size: 0.85em;
+  font-size: max(0.75rem, 0.85em);
 }
 
 .muted {
@@ -500,8 +500,8 @@ code {
   border-radius: var(--pal-radio-sm);
   color: var(--danger);
   cursor: pointer;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   line-height: 1;
   font-size: var(--pal-texto-md);
 }
@@ -599,6 +599,17 @@ code {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+.dialogo-campos {
+  display: contents;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-overlay:not(.cajon-overlay),
+  .modal-overlay:not(.cajon-overlay) > .modal {
+    animation: ld-aparecer 160ms ease-out;
+  }
 }
 
 /* Formularios anchos (evento del calendario) */
@@ -1418,8 +1429,8 @@ code {
 }
 
 .pmx-cell {
-  width: 1.15rem;
-  height: 1.15rem;
+  width: 1.5rem;
+  height: 1.5rem;
   border: 1px solid var(--border-control);
   border-radius: var(--pal-radio-xs);
   background: var(--bg);
@@ -1604,6 +1615,7 @@ code {
 }
 
 .btn-small {
+  min-width: 24px;
   min-height: 28px;
   padding: 0.3rem 0.6rem;
   font-size: var(--pal-texto-xs);
@@ -1932,6 +1944,7 @@ code {
 }
 
 .push-btn {
+  min-height: 24px;
   font-family: var(--font-display);
   font-size: var(--pal-texto-xs);
   font-weight: 600;
@@ -3140,6 +3153,8 @@ code {
 }
 
 .rail-clear {
+  min-width: 24px;
+  min-height: 24px;
   background: none;
   border: none;
   color: var(--text-muted);
@@ -5685,15 +5700,21 @@ html {
   .fbar input[type='search'] { flex-basis: 100%; }
   .fbar select { flex: 1 1 8.125rem; min-width: 0; }
 }
-.resumen { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-end; margin-bottom: 1rem; }
-.res-destacado { display: flex; flex-direction: column; }
-.rd-valor { font-family: var(--font-display); font-size: 1.8rem; font-weight: 600; }
+.resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); grid-auto-rows: 1fr; gap: 0.5rem; margin-bottom: 1rem; }
+.res-cuentas { display: contents; }
+.cuenta { background: none; color: inherit; font: inherit; text-align: left; }
+.res-destacado, .cuenta { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; min-width: 0; border: 1px solid var(--border); border-radius: var(--pal-radio-md); padding: 0.4rem 0.6rem; }
+.rd-valor, .cuenta b { font-family: var(--font-display); font-size: var(--pal-texto-xl); font-weight: 600; }
 .rd-valor i, .rd-ctx i, .dinero-apilado span { display: block; font-style: normal; }
+.rd-valor i, .rd-ctx i, .cuenta .sub { white-space: nowrap; }
 .rd-ctx { color: var(--text-muted); }
-.res-cuentas { display: flex; flex-wrap: wrap; gap: 0.75rem; }
-.cuenta { display: inline-flex; gap: 0.35rem; align-items: baseline; background: none; border: 1px solid var(--border); border-radius: var(--pal-radio-md); padding: 0.3rem 0.6rem; color: inherit; font: inherit; }
 button.cuenta { cursor: pointer; }
-.cuenta.on { border-color: var(--acento); }
+.cuenta.on { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); }
+@media (max-width: 760px) {
+  .resumen { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+  /* La cifra destacada toma la fila: un importe largo no se parte ni se sale */
+  .res-destacado { grid-column: 1 / -1; }
+}
 .dinero { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .estado-vacio { padding: 1.5rem 1rem; text-align: center; color: var(--text-muted); }
 .estado-vacio-accion { margin-top: 0.75rem; }

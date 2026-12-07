@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import Dialogo from '../../../components/Dialogo'
+import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
 import { aplanar, opcionesArbol } from '../lib/categorias'
 import { leerCodigo } from '../lib/codigo'
 import { campoDeError, crearProducto, editarProducto, traducirError } from '../lib/datos'
@@ -106,6 +106,7 @@ export default function FormProducto({
       onClose={onClose}
       onSubmit={enviar}
       sucio={() => JSON.stringify(f) !== original.current}
+      guardando={guardando}
       focoInicial={nombreRef}
       className="modal-ancho"
     >
@@ -211,9 +212,7 @@ export default function FormProducto({
         )}
       </div>
       <div className="form-actions">
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Cancelar
-        </button>
+        <BotonCancelar />
         <button type="submit" className="btn-primary" disabled={guardando}>
           {guardando ? 'Guardando…' : 'Guardar'}
         </button>

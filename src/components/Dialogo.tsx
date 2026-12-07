@@ -1,12 +1,13 @@
-import { useId, useRef, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useDialogo } from '../lib/useDialogo'
 
 // Modal del shell: velo .modal-overlay y caja .modal con role=dialog,
 // aria-modal y aria-labelledby con su título. Foco inicial, trampa de Tab,
 // Escape y retorno del foco los pone useDialogo. Con onSubmit la caja es un
-// <form>. Escape y el clic en el fondo preguntan antes de cerrar si sucio()
-// devuelve true; los botones propios (Cancelar, ×) llaman a onClose directo.
+// <form>. Si sucio() devuelve true, Escape, el clic en el fondo y
+// <BotonCancelar> preguntan «¿Descartar los cambios?» antes de cerrar. Con
+// guardando, los campos quedan bloqueados y no se cierra ni se reenvía.
 //
 // Se monta en <body>: así no lo recorta un contenedor con transform ni lo
 // alcanza el inert del cajón móvil.
@@ -19,6 +20,7 @@ interface Props {
   cerrarAlFondo?: boolean
   /** true si hay cambios sin guardar. */
   sucio?: () => boolean
+  guardando?: boolean
   /** Campo que recibe el foco al abrir; sin él, [data-foco] o el primer campo. */
   focoInicial?: RefObject<HTMLElement | null> | string
   /** A dónde vuelve el foco al cerrar, si quien abrió ya no existe. */
@@ -28,12 +30,25 @@ interface Props {
   children?: ReactNode
 }
 
+const Cierre = createContext<() => void>(() => {})
+
+/** «Cancelar» de un formulario: pasa por la pregunta de cambios sin guardar. */
+export function BotonCancelar() {
+  const pedirCierre = useContext(Cierre)
+  return (
+    <button type="button" className="btn-ghost" onClick={pedirCierre}>
+      Cancelar
+    </button>
+  )
+}
+
 export default function Dialogo({
   titulo,
   onClose,
   onSubmit,
   cerrarAlFondo = true,
   sucio,
+  guardando = false,
   focoInicial,
   retorno,
   className,
@@ -44,7 +59,13 @@ export default function Dialogo({
   // Solo cierra un clic que empieza y termina en el velo: arrastrar una
   // selección desde un campo hasta afuera no pierde lo escrito
   const desdeVelo = useRef(false)
-  const { pedirCierre } = useDialogo(caja, { alCerrar: onClose, sucio, focoInicial, retorno })
+  const [preguntando, setPreguntando] = useState(false)
+  const cerrar = () => {
+    if (guardando) return
+    if (sucio?.()) setPreguntando(true)
+    else onClose()
+  }
+  const { pedirCierre } = useDialogo(caja, { alCerrar: cerrar, focoInicial, retorno })
 
   const comun = {
     className: `modal${className ? ` ${className}` : ''}`,
@@ -58,15 +79,25 @@ export default function Dialogo({
       <h2 id={idTitulo} className="modal-titulo">
         {titulo}
       </h2>
-      {children}
+      <Cierre.Provider value={pedirCierre}>
+        {sucio ? (
+          <fieldset className="dialogo-campos" disabled={guardando}>
+            {children}
+          </fieldset>
+        ) : (
+          children
+        )}
+      </Cierre.Provider>
     </>
   )
 
-  return createPortal(
+  const modal = createPortal(
     <div
       className="modal-overlay"
       onMouseDown={(e) => {
         desdeVelo.current = e.target === e.currentTarget
+        // El velo no se lleva el foco: la confirmación sabe a dónde devolverlo
+        if (desdeVelo.current) e.preventDefault()
       }}
       onClick={(e) => {
         const valido = desdeVelo.current && e.target === e.currentTarget
@@ -80,7 +111,10 @@ export default function Dialogo({
           ref={(el) => {
             caja.current = el
           }}
-          onSubmit={onSubmit}
+          onSubmit={(e) => {
+            if (guardando) e.preventDefault()
+            else onSubmit(e)
+          }}
         >
           {contenido}
         </form>
@@ -96,5 +130,23 @@ export default function Dialogo({
       )}
     </div>,
     document.body
+  )
+
+  return (
+    <>
+      {modal}
+      {preguntando && (
+        <Dialogo titulo="¿Descartar los cambios?" onClose={() => setPreguntando(false)}>
+          <div className="form-actions">
+            <button type="button" className="btn-ghost btn-danger" onClick={onClose}>
+              Descartar
+            </button>
+            <button type="button" className="btn-ghost" data-foco onClick={() => setPreguntando(false)}>
+              Seguir editando
+            </button>
+          </div>
+        </Dialogo>
+      )}
+    </>
   )
 }

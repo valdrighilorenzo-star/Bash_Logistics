@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Dialogo from '../../../components/Dialogo'
-import EstadoVacio from '../../../components/EstadoVacio'
+import ErrorCarga from '../../../components/ErrorCarga'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
 import CabeceraAdmin from '../../../pages/admin/CabeceraAdmin'
@@ -23,6 +23,7 @@ export function ImpuestosVista({
   alEditar,
   alPredeterminar,
   alArchivar,
+  alReintentar,
 }: {
   clases: ClaseImpuesto[] | null
   error: string | null
@@ -30,6 +31,7 @@ export function ImpuestosVista({
   alEditar: (c: ClaseImpuesto) => void
   alPredeterminar: (c: ClaseImpuesto) => void
   alArchivar: (c: ClaseImpuesto) => void
+  alReintentar?: () => void
 }) {
   return (
     <section>
@@ -39,7 +41,7 @@ export function ImpuestosVista({
         </button>
       </CabeceraAdmin>
       {error ? (
-        <EstadoVacio causa={error} />
+        <ErrorCarga causa={error} alReintentar={alReintentar} />
       ) : clases === null ? (
         <SkeletonLineas n={4} />
       ) : (
@@ -191,7 +193,10 @@ export default function ImpuestosProductos() {
   const [editando, setEditando] = useState<ClaseImpuesto | 'nueva' | null>(null)
   const recargar = () =>
     leerCatalogos().then(
-      (c) => setClases(c.impuestos),
+      (c) => {
+        setClases(c.impuestos)
+        setError(null)
+      },
       (e) => setError(traducirError(e)),
     )
 
@@ -213,6 +218,7 @@ export default function ImpuestosProductos() {
       <ImpuestosVista
         clases={clases}
         error={error}
+        alReintentar={() => void recargar()}
         alNueva={() => setEditando('nueva')}
         alEditar={setEditando}
         alPredeterminar={(c) => accion(predeterminarClase(c.clave), 'Clase predeterminada cambiada')}

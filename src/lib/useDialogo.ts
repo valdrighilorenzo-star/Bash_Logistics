@@ -11,7 +11,8 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 // El teclado se atiende en document, en burbuja: un control de dentro que
 // necesite su propio Escape (un combobox, el globo de <InfoI>) lo reclama con
 // preventDefault o stopPropagation y el diálogo no se cierra. Con varios
-// abiertos, solo el de arriba de la pila atiende.
+// abiertos, solo el de arriba de la pila atiende, y las cajas que quedan debajo
+// del último modal pasan a inert (ni foco ni lector de pantalla).
 
 export interface OpcionesDialogo {
   /** Cierra de verdad (desmontar o poner activo en false). */
@@ -55,6 +56,8 @@ interface Entrada {
   // Las opciones del último render (alCerrar y sucio cambian en cada uno)
   opciones: { current: OpcionesDialogo }
   quienAbrio: HTMLElement | null
+  // El inert lo puso la pila: solo ese se quita
+  tapada?: boolean
 }
 
 // Pila de diálogos activos: solo el de arriba atiende el teclado
@@ -63,6 +66,33 @@ const pila: Entrada[] = []
 // Quién tenía el foco antes del último cambio: si un autoFocus ya metió el
 // foco en la caja cuando el hook se activa, quien abrió es este
 let focoPrevio: HTMLElement | null = null
+
+/**
+ * Qué cajas de la pila (de abajo arriba) quedan inert: las que están bajo el
+ * último modal, salvo las que lo contienen.
+ */
+export function tapadas<T>(cajas: T[], esModal: (c: T) => boolean, contiene: (a: T, b: T) => boolean): boolean[] {
+  let m = cajas.length - 1
+  while (m >= 0 && !esModal(cajas[m])) m--
+  return cajas.map((c, i) => i < m && !contiene(c, cajas[m]))
+}
+
+function aislar() {
+  const tapar = tapadas(
+    pila.map((x) => x.el),
+    (el) => el.getAttribute('aria-modal') !== 'false',
+    (a, b) => a.contains(b)
+  )
+  pila.forEach((x, i) => {
+    if (tapar[i] && !x.el.hasAttribute('inert')) {
+      x.el.setAttribute('inert', '')
+      x.tapada = true
+    } else if (!tapar[i] && x.tapada) {
+      x.el.removeAttribute('inert')
+      x.tapada = false
+    }
+  })
+}
 
 function pedirCierre(o: OpcionesDialogo) {
   if (o.sucio?.() && !window.confirm('¿Descartar los cambios sin guardar?')) return
@@ -164,10 +194,14 @@ export function useDialogo(ref: RefObject<HTMLElement | null>, opciones: Opcione
     const entrada: Entrada = { el, opciones: actuales, quienAbrio }
     pila.push(entrada)
     enfocarInicial(el, actuales.current)
+    aislar()
 
     return () => {
       const i = pila.indexOf(entrada)
       if (i >= 0) pila.splice(i, 1)
+      if (entrada.tapada) el.removeAttribute('inert')
+      // Antes de devolver el foco: la caja de abajo ya tiene que admitirlo
+      aislar()
       // En diferido: el desmontaje ya sacó la caja del DOM, y si la caja se
       // vuelve a registrar enseguida (StrictMode) el foco se queda donde está
       queueMicrotask(() => {

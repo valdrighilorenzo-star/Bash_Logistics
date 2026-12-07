@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonLineas } from '../../components/Skeleton'
 import { useInstalacion } from '../../context/InstalacionContext'
 import { logAction } from '../../lib/audit'
@@ -111,6 +112,7 @@ export default function InstalacionTab() {
   const [temaFila, setTemaFila] = useState<Pick<Fila, 'tema' | 'ajustes'> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [intento, setIntento] = useState(0)
   const [guardando, setGuardando] = useState(false)
   const [subiendo, setSubiendo] = useState<ClaveLogo | null>(null)
 
@@ -135,7 +137,7 @@ export default function InstalacionTab() {
     return () => {
       vivo = false
     }
-  }, [])
+  }, [intento])
 
   async function guardar(e: FormEvent) {
     e.preventDefault()
@@ -178,7 +180,7 @@ export default function InstalacionTab() {
   return (
     <section>
       <CabeceraAdmin titulo="Instalación" />
-      {error && (
+      {error && campos && (
         <p className="alert" role="alert">
           {error}
         </p>
@@ -189,7 +191,17 @@ export default function InstalacionTab() {
         </p>
       )}
       {!campos ? (
-        !error && <SkeletonLineas n={6} />
+        error ? (
+          <ErrorCarga
+            causa={error}
+            alReintentar={() => {
+              setError(null)
+              setIntento((x) => x + 1)
+            }}
+          />
+        ) : (
+          <SkeletonLineas n={6} />
+        )
       ) : (
         <>
           <form className="admin-form" onSubmit={(e) => void guardar(e)}>

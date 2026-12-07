@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import CabeceraPagina from '../../../components/CabeceraPagina'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import Pestanas, { PanelPestana } from '../../../components/Pestanas'
 import { SkeletonLineas } from '../../../components/Skeleton'
@@ -9,7 +10,7 @@ import { useAvisos } from '../../../context/AvisosContext'
 import { ruta } from '../lib/categorias'
 import { archivarProducto, borrarProducto, leerConversiones, leerHistorial, leerPersonas, leerProducto, traducirError, type Persona } from '../lib/datos'
 import { nombreTipo, type Cambio, type Catalogos, type Conversion, type Producto } from '../lib/tipos'
-import { describirCambio, errorIdFicha, errorLecturaFicha, fmtFechaHora, fmtPrecio, nombreUnidad, PESTANAS_FICHA, textoClase, type PestanaFicha } from '../lib/vistas'
+import { describirCambio, errorIdFicha, errorLecturaFicha, fmtFechaHora, fmtPrecio, nombreUnidad, PESTANAS_FICHA, PRODUCTO_NO_EXISTE, textoClase, type PestanaFicha } from '../lib/vistas'
 import FormProducto from './FormProducto'
 import UnidadesProducto from './UnidadesProducto'
 import { useCatalogos } from './useCatalogos'
@@ -52,6 +53,7 @@ export function HistorialVista({
   errorPersonas,
   hayMas,
   alCargarMas,
+  alReintentar,
 }: {
   lista: Cambio[] | null
   catalogos: Catalogos
@@ -61,9 +63,11 @@ export function HistorialVista({
   errorPersonas?: string | null
   hayMas?: boolean
   alCargarMas?: () => void
+  alReintentar?: () => void
 }) {
   if (lista === null) return <SkeletonLineas n={4} />
-  if (lista.length === 0) return <EstadoVacio causa={error ?? 'Sin cambios registrados.'} />
+  if (lista.length === 0 && error) return <ErrorCarga causa={error} alReintentar={alReintentar} />
+  if (lista.length === 0) return <EstadoVacio causa="Sin cambios registrados." />
   return (
     <>
       {(error || errorPersonas) && (
@@ -136,6 +140,10 @@ function Historial({ producto, catalogos }: { producto: Producto; catalogos: Cat
       error={error}
       errorPersonas={errorPersonas}
       hayMas={hayMas}
+      alReintentar={() => {
+        setLista(null)
+        void cargar(PAGINA_HISTORIAL)
+      }}
       alCargarMas={() => void cargar((lista?.length ?? 0) + PAGINA_HISTORIAL)}
     />
   )
@@ -153,6 +161,7 @@ type VistaProps = {
   alEditar: () => void
   alArchivar: () => void
   alBorrar: () => void
+  alReintentar?: () => void
   children?: ReactNode
 }
 
@@ -161,7 +170,9 @@ export function FichaProductoVista(p: VistaProps) {
     return (
       <div className="page page-productos">
         <CabeceraPagina titulo="Producto" />
-        {p.error ? (
+        {p.error && p.error !== PRODUCTO_NO_EXISTE ? (
+          <ErrorCarga causa={p.error} alReintentar={p.alReintentar} />
+        ) : p.error ? (
           <EstadoVacio
             causa={p.error}
             accion={
@@ -324,6 +335,11 @@ export default function FichaProducto() {
         alEditar={() => setEditando(true)}
         alArchivar={archivar}
         alBorrar={borrar}
+        alReintentar={() => {
+          setError(null)
+          void recargar()
+          void recargarConversiones()
+        }}
       >
         {panel}
       </FichaProductoVista>

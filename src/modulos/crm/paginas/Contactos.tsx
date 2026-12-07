@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import BarraFiltros from '../../../components/BarraFiltros'
 import CabeceraPagina from '../../../components/CabeceraPagina'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import Resumen from '../../../components/Resumen'
 import { SkeletonFilas, SkeletonLista } from '../../../components/Skeleton'
@@ -20,6 +21,7 @@ type VistaProps = {
   alArchivados: (v: boolean) => void
   alLimpiar: () => void
   alCargarMas: () => void
+  alReintentar?: () => void
 }
 
 export function ContactosVista(p: VistaProps) {
@@ -57,8 +59,10 @@ export function ContactosVista(p: VistaProps) {
         alCambiar={(_id, v) => p.alArchivados(v === '1')}
         alLimpiar={p.alLimpiar}
       />
-      <Resumen destacado={{ label: 'Contactos', valor: p.contactos === null ? null : p.total.toLocaleString('es-CO') }} cuentas={[]} />
-      {p.contactos === null ? (
+      <Resumen destacado={{ label: 'Contactos', valor: p.contactos === null || p.error ? null : p.total.toLocaleString('es-CO') }} cuentas={[]} />
+      {p.error ? (
+        <ErrorCarga causa={p.error} alReintentar={p.alReintentar} />
+      ) : p.contactos === null ? (
         // Las filas del esqueleto van dentro de la tabla; en móvil, donde no hay tabla, bloques
         <>
           <div className="table-scroll crm-tabla">
@@ -74,7 +78,7 @@ export function ContactosVista(p: VistaProps) {
           </div>
         </>
       ) : p.contactos.length === 0 ? (
-        <EstadoVacio causa={p.error ?? 'No hay contactos con estos filtros.'} />
+        <EstadoVacio causa="No hay contactos con estos filtros." />
       ) : (
         <>
           <div className="table-scroll crm-tabla">
@@ -158,6 +162,7 @@ export default function Contactos() {
       busqueda={busqueda}
       archivados={f.archivados}
       error={error}
+      alReintentar={() => setF((x) => ({ ...x }))}
       alBuscar={setBusqueda}
       alArchivados={(v) => setF((x) => ({ ...x, archivados: v }))}
       alLimpiar={() => {

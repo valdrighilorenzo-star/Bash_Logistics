@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import CabeceraAdmin from './CabeceraAdmin'
+import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonFilas } from '../../components/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { logAction } from '../../lib/audit'
@@ -74,6 +75,7 @@ export default function RolesTab() {
     setRoles(next)
   }
   const [error, setError] = useState<string | null>(null)
+  const [errorCarga, setErrorCarga] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   // Fila expandida con el detalle (descripción, color, renombrar, eliminar)
   const [openRole, setOpenRole] = useState<string | null>(null)
@@ -129,8 +131,11 @@ export default function RolesTab() {
 
   function load() {
     fetchRoles()
-      .then(applyRoles)
-      .catch(() => setError('No se pudieron cargar los roles.'))
+      .then((r) => {
+        applyRoles(r)
+        setErrorCarga(null)
+      })
+      .catch(() => setErrorCarga('No se pudieron cargar los roles.'))
       .finally(() => setCargado(true))
   }
 
@@ -361,6 +366,7 @@ export default function RolesTab() {
     <section>
       <CabeceraAdmin titulo="Permisos por rol" ayuda={ayudaMatriz} />
       {error && <p className="alert">{error}</p>}
+      {errorCarga && <ErrorCarga causa={errorCarga} alReintentar={load} />}
 
       <div className="pmx-wrap">
         <table className="pmx" aria-label="Permisos por rol">

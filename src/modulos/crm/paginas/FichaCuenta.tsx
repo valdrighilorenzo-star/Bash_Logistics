@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import CabeceraPagina from '../../../components/CabeceraPagina'
+import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import MfaModal from '../../../components/MfaModal'
 import Pestanas, { PanelPestana } from '../../../components/Pestanas'
@@ -23,6 +24,7 @@ import {
   type Consentimiento,
   type Responsable,
 } from '../lib/datos'
+import { CUENTA_NO_EXISTE, errorIdFicha, errorLecturaFicha } from '../lib/ficha'
 import type { AjustesCrm, CampoDef, Contacto, Cuenta } from '../lib/tipos'
 import { consentimientoVigente, pestanasCuenta, type PestanaFicha } from '../lib/vistas'
 import { ConsentimientosPanel, FormConsentimiento } from './Consentimientos'
@@ -79,6 +81,7 @@ type VistaProps = {
   alEditar: () => void
   alArchivar: () => void
   alBorrar: () => void
+  alReintentar?: () => void
   children?: ReactNode
 }
 
@@ -87,7 +90,13 @@ export function FichaCuentaVista(p: VistaProps) {
     return (
       <div className="page page-crm">
         <CabeceraPagina titulo="Cuenta" />
-        {p.error ? <EstadoVacio causa={p.error} accion={<Link to="/crm" className="btn-ghost">Volver a cuentas</Link>} /> : <SkeletonLineas n={6} />}
+        {!p.error ? (
+          <SkeletonLineas n={6} />
+        ) : p.error === CUENTA_NO_EXISTE ? (
+          <EstadoVacio causa={p.error} accion={<Link to="/crm" className="btn-ghost">Volver a cuentas</Link>} />
+        ) : (
+          <ErrorCarga causa={p.error} alReintentar={p.alReintentar} />
+        )}
       </div>
     )
   }
@@ -144,11 +153,26 @@ export default function FichaCuenta() {
   const [aal2, setAal2] = useState(false)
   const [dialogo, setDialogo] = useState<'cuenta' | 'contacto' | 'consentimiento' | 'mfa' | null>(null)
   const [contactoEd, setContactoEd] = useState<Contacto | null>(null)
+  const [errorContactos, setErrorContactos] = useState<string | null>(null)
+  const [errorConsent, setErrorConsent] = useState<string | null>(null)
+  const [intento, setIntento] = useState(0)
   const esAdmin = !!profile?.roles.includes('admin')
   const puedeEditar = hasPerm('edit_crm')
 
-  const recargarContactos = useCallback(() => contactosDeCuenta(id).then(setContactos, () => setContactos([])), [id])
-  const recargarConsent = useCallback(() => leerConsentimientos(id).then(setConsent, () => setConsent([])), [id])
+  const recargarContactos = useCallback(() => {
+    setErrorContactos(null)
+    return contactosDeCuenta(id).then(setContactos, (e) => {
+      setContactos(null)
+      setErrorContactos(traducirError(e))
+    })
+  }, [id])
+  const recargarConsent = useCallback(() => {
+    setErrorConsent(null)
+    return leerConsentimientos(id).then(setConsent, (e) => {
+      setConsent(null)
+      setErrorConsent(traducirError(e))
+    })
+  }, [id])
 
   useEffect(() => {
     leerAjustesCrm().then(setAjustes, () => {})
@@ -164,12 +188,14 @@ export default function FichaCuenta() {
 
   useEffect(() => {
     setCuenta(null)
-    setError(null)
     setActiva('datos')
-    leerCuenta(id).then(setCuenta, (e) => setError(traducirError(e)))
+    const errorId = errorIdFicha(id, CUENTA_NO_EXISTE)
+    setError(errorId)
+    if (errorId) return
+    leerCuenta(id).then(setCuenta, (e) => setError(errorLecturaFicha(e, CUENTA_NO_EXISTE)))
     void recargarContactos()
     void recargarConsent()
-  }, [id, recargarContactos, recargarConsent])
+  }, [id, intento, recargarContactos, recargarConsent])
 
   function archivar() {
     if (!cuenta) return
@@ -201,7 +227,9 @@ export default function FichaCuenta() {
         panel = <DatosCuenta cuenta={cuenta} ajustes={ajustes} defs={defs} responsables={responsables} />
         break
       case 'contactos':
-        panel = (
+        panel = errorContactos ? (
+          <ErrorCarga causa={errorContactos} alReintentar={() => void recargarContactos()} />
+        ) : (
           <ContactosDeCuenta
             contactos={contactos}
             puedeEditar={puedeEditar}
@@ -233,7 +261,9 @@ export default function FichaCuenta() {
         panel = <HistorialPanel entidad="cuenta" id={cuenta.id} responsables={responsables} />
         break
       case 'salud':
-        panel = (
+        panel = errorConsent ? (
+          <ErrorCarga causa={errorConsent} alReintentar={() => void recargarConsent()} />
+        ) : (
           <SaludPanel
             key={cuenta.id}
             cuentaId={cuenta.id}
@@ -246,7 +276,9 @@ export default function FichaCuenta() {
         )
         break
       case 'consentimientos':
-        panel = (
+        panel = errorConsent ? (
+          <ErrorCarga causa={errorConsent} alReintentar={() => void recargarConsent()} />
+        ) : (
           <ConsentimientosPanel
             lista={consent}
             puedeRegistrar={puedeEditar}
@@ -273,6 +305,7 @@ export default function FichaCuenta() {
         alEditar={() => setDialogo('cuenta')}
         alArchivar={archivar}
         alBorrar={borrar}
+        alReintentar={() => setIntento((x) => x + 1)}
       >
         {panel}
       </FichaCuentaVista>
