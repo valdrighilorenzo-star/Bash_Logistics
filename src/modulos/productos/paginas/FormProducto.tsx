@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
+import FichaExistente from '../../../components/FichaExistente'
+import { AltaDistinta } from '../../../lib/altasErrores'
+import { useIdAlta } from '../../../lib/idAlta'
 import { aplanar, opcionesArbol } from '../lib/categorias'
 import { leerCodigo } from '../lib/codigo'
 import { campoDeError, crearProducto, editarProducto, traducirError } from '../lib/datos'
@@ -49,6 +52,8 @@ export default function FormProducto({
   const [error, setError] = useState<string | null>(null)
   const [vistaCodigo, setVistaCodigo] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const alta = useIdAlta()
+  const [existente, setExistente] = useState<string | null>(null)
   const nombreRef = useRef<HTMLInputElement>(null)
   const set = <K extends keyof Estado>(k: K, v: Estado[K]) => setF((x) => ({ ...x, [k]: v }))
 
@@ -80,12 +85,16 @@ export default function FormProducto({
     }
     setErrores({})
     setError(null)
+    setExistente(null)
     setGuardando(true)
     try {
-      onGuardado(producto ? await editarProducto(producto, cambiosProducto(producto, r.datos)) : await crearProducto(r.datos))
+      onGuardado(producto ? await editarProducto(producto, cambiosProducto(producto, r.datos)) : await crearProducto(alta.id(), r.datos))
+      alta.renovar()
     } catch (err) {
+      if (err instanceof AltaDistinta) setExistente(err.id)
       const msg = traducirError(err, { entidad: 'producto' })
       const campo = campoDeError(err)
+      // AltaDistinta no trae código ni pista: va al aviso general
       if (campo) setErrores({ [campo]: msg })
       else setError(msg)
     } finally {
@@ -210,6 +219,7 @@ export default function FormProducto({
             {error}
           </p>
         )}
+        {existente && <FichaExistente a={`/productos/${existente}`} />}
       </div>
       <div className="form-actions">
         <BotonCancelar />

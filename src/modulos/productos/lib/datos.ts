@@ -1,3 +1,4 @@
+import { filaInsertada, filaYaCreada } from '../../../lib/altas'
 import { logAction } from '../../../lib/audit'
 import { supabase } from '../../../lib/supabase'
 import { normalizarNombre } from './codigo'
@@ -5,7 +6,7 @@ import { Conflicto, ListaCambiada, SinFilas } from './errores'
 import { PAGINA_EXPORTAR, paginasCompletas, TOPE_EXPORTAR } from './exportador'
 import { aParametrosRpc, type FiltrosProductos } from './filtros'
 import { leerRespuesta, type FilaResultado, type FilaRpc } from './importador'
-import type { DatosProducto } from './validacion'
+import { mismoImporte, type DatosProducto } from './validacion'
 import type { Cambio, Catalogos, Categoria, ClaseImpuesto, Conversion, Producto, Unidad } from './tipos'
 
 // Acceso a Supabase del módulo Productos (22-catalogo.sql). Cada escritura
@@ -142,10 +143,14 @@ export async function leerProducto(id: string): Promise<Producto> {
   return data as Producto
 }
 
-export async function crearProducto(datos: DatosProducto): Promise<Producto> {
-  const { data, error } = await supabase.from('productos').insert({ ...datos, precio_lista_moneda: null }).select('*')
-  if (error) throw error
-  const p = afectadas(data)[0] as Producto
+export async function crearProducto(idAlta: string, datos: DatosProducto): Promise<Producto> {
+  const { data, error } = await supabase.from('productos').insert({ ...datos, id: idAlta, precio_lista_moneda: null }).select('*')
+  // La moneda la pone la base y no se compara
+  const p = error
+    ? await filaYaCreada<Producto>(error, 'productos', idAlta, datos, {
+        precio_lista: (v, g) => mismoImporte(v as string | null, g as number | string | null),
+      })
+    : filaInsertada(data as Producto[] | null)
   void logAction('productos.crear', `Creó el producto ${p.codigo}`, 'productos', p.id)
   return p
 }

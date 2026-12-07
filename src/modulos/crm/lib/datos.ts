@@ -1,3 +1,5 @@
+import { filaInsertada, filaYaCreada, type Equivalencias } from '../../../lib/altas'
+import { AltaDistinta, AltaSinConfirmar } from '../../../lib/altasErrores'
 import { logAction } from '../../../lib/audit'
 import { supabase } from '../../../lib/supabase'
 import { leerAjustes } from './catalogos'
@@ -59,6 +61,7 @@ const PERMISO: Record<string, string> = {
  * `entidad` distingue el duplicado (documento de cuenta o contacto principal).
  */
 export function traducirError(err: unknown, opciones: { etiquetas?: Record<string, string>; entidad?: 'cuenta' | 'contacto' } = {}): string {
+  if (err instanceof AltaDistinta || err instanceof AltaSinConfirmar) return err.message
   if (err instanceof SinFilas) return 'No se guardó nada: no tienes permiso o el registro ya no existe.'
   if (err instanceof ExportacionIncompleta) return 'La exportación llegó incompleta y no se descargó. Intenta de nuevo.'
   const e = (typeof err === 'object' && err !== null ? err : {}) as ErrorPg
@@ -209,10 +212,17 @@ export async function leerCuenta(id: string): Promise<Cuenta> {
 
 export type CambiosCuenta = Partial<Omit<Cuenta, 'id' | 'created_by' | 'created_at' | 'updated_at'>>
 
-export async function crearCuenta(datos: CambiosCuenta): Promise<Cuenta> {
-  const { data, error } = await supabase.from('crm_cuentas').insert(datos).select('*')
-  if (error) throw error
-  const c = afectadas(data)[0] as Cuenta
+// Lo que 21-crm.sql transforma al insertar una cuenta
+const EQUIVALE_CUENTA: Equivalencias = {
+  documento: (v, g) => (String(v ?? '').replace(/[.\s-]/g, '').toUpperCase() || null) === (g ?? null),
+  etapa: (v, g) => v === null || v === g, // sin etapa, la base pone la primera
+}
+
+export async function crearCuenta(idAlta: string, datos: CambiosCuenta): Promise<Cuenta> {
+  const { data, error } = await supabase.from('crm_cuentas').insert({ ...datos, id: idAlta }).select('*')
+  const c = error
+    ? await filaYaCreada<Cuenta>(error, 'crm_cuentas', idAlta, datos, EQUIVALE_CUENTA)
+    : filaInsertada(data as Cuenta[] | null)
   void logAction('crm.crear', `Creó la cuenta «${c.nombre}»`, 'crm_cuentas', c.id)
   return c
 }
@@ -324,13 +334,17 @@ export async function leerContacto(id: string): Promise<ContactoConCuenta> {
 
 export type CambiosContacto = Partial<Omit<Contacto, 'id' | 'created_at' | 'updated_at'>>
 
-export async function guardarContacto(id: string | null, datos: CambiosContacto): Promise<Contacto> {
+export async function guardarContacto(id: string | null, datos: CambiosContacto, idAlta: string): Promise<Contacto> {
   const consulta = id
     ? supabase.from('crm_contactos').update(datos).eq('id', id)
-    : supabase.from('crm_contactos').insert(datos)
+    : supabase.from('crm_contactos').insert({ ...datos, id: idAlta })
   const { data, error } = await consulta.select('*')
-  if (error) throw error
-  const c = afectadas(data)[0] as Contacto
+  if (error && id) throw error
+  const c = error
+    ? await filaYaCreada<Contacto>(error, 'crm_contactos', idAlta, datos)
+    : id
+      ? (afectadas(data)[0] as Contacto)
+      : filaInsertada(data as Contacto[] | null)
   void logAction(id ? 'crm.contacto_editar' : 'crm.contacto_crear', `Contacto «${c.nombre}»`, 'crm_contactos', c.id)
   return c
 }
@@ -373,13 +387,21 @@ export type DatosActividad = {
   detalle: string | null
 }
 
-export async function guardarActividad(id: string | null, datos: DatosActividad): Promise<Actividad> {
+export async function guardarActividad(id: string | null, datos: DatosActividad, idAlta: string): Promise<Actividad> {
   const consulta = id
     ? supabase.from('crm_actividades').update(datos).eq('id', id)
-    : supabase.from('crm_actividades').insert(datos)
+    : supabase.from('crm_actividades').insert({ ...datos, id: idAlta })
   const { data, error } = await consulta.select('*')
-  if (error) throw error
-  const a = afectadas(data)[0] as Actividad
+  if (error && id) throw error
+  const a = error
+    ? await filaYaCreada<Actividad>(error, 'crm_actividades', idAlta, datos, {
+        fecha: (v, g) => Date.parse(String(v)) === Date.parse(String(g)),
+        // sin cuenta, la base pone la del contacto
+        cuenta_id: (v, g) => v === g || (v === null && datos.contacto_id !== null),
+      })
+    : id
+      ? (afectadas(data)[0] as Actividad)
+      : filaInsertada(data as Actividad[] | null)
   void logAction(id ? 'crm.actividad_editar' : 'crm.actividad_crear', `Actividad «${a.asunto}»`, 'crm_actividades', a.id)
   return a
 }

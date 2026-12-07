@@ -19,6 +19,9 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.11 — Herramientas internas del proyecto.
 - 0.7.12 — Interfaz: las ventanas de alta y edición entran con un fundido breve (se omite con «reducir movimiento» del sistema) y, si hay cambios sin guardar, cerrar con Escape, con «Cancelar» o con un clic fuera pregunta antes de descartarlos; mientras guardan, los campos se bloquean y un doble clic no guarda dos veces. Con una pregunta abierta encima, la ventana de abajo queda inactiva. Abrir una cuenta o un contacto que no existe muestra el aviso con un botón para volver a la lista. El resumen de arriba reparte sus cuadros del mismo tamaño y en el celular no parte los importes. Los botones pequeños y los iconos tienen una zona de clic de al menos 24 px y ningún texto baja de 12 px. Donde una carga falla, el CRM, Inventario y Administración dicen qué pasó y ofrecen «Reintentar».
 - 0.7.13 — Seguridad: cada persona puede dejar hasta 300 registros de actividad por hora desde su sesión, con la hora del servidor; las transiciones de estado, la exportación del CRM y la importación del catálogo no cuentan para ese tope. La revisión diaria de seguridad avisa además si queda algo abierto sin iniciar sesión que no esté previsto: tablas, funciones, archivos o permisos de escritura.
+- 0.7.13b — Seguridad: correcciones de la revisión del tope de actividad y de la revisión diaria de seguridad.
+- 0.7.14 — Documentación interna del proyecto.
+- 0.7.15 — CRM e Inventario: si se pierde la conexión justo al crear una cuenta, un contacto, una actividad o un producto y se pulsa «Guardar» otra vez, ya no se crea un segundo registro igual: se recupera el que ya se había guardado. Si entre un intento y otro cambiaron los datos, avisa y ofrece abrir el registro guardado sin descartar lo escrito.
 
 ## 0.2 — CRM nativo (2026-11-09)
 

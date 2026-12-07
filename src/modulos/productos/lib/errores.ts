@@ -1,6 +1,8 @@
 // Mensajes en español para los errores de la base, por código y pista (las
 // que emite 22-catalogo.sql), nunca por el texto.
 
+import { AltaDistinta, AltaSinConfirmar } from '../../../lib/altasErrores'
+
 export class SinFilas extends Error {
   constructor() {
     super('sin_filas')
@@ -76,6 +78,7 @@ const DUPLICADO: Record<Entidad, string> = {
  * referencia que impide borrar.
  */
 export function traducirError(err: unknown, opciones: { entidad?: Entidad; borrando?: boolean } = {}): string {
+  if (err instanceof AltaDistinta || err instanceof AltaSinConfirmar) return err.message
   if (err instanceof SinFilas) return 'No se guardó nada: no tienes permiso o el registro ya no existe.'
   if (err instanceof Conflicto) return 'Otra persona cambió este producto. Recarga para ver sus cambios.'
   if (err instanceof ListaCambiada) return 'La lista cambió mientras se exportaba. Vuelve a intentarlo.'

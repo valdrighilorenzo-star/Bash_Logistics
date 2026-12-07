@@ -1,5 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react'
 import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
+import FichaExistente from '../../../components/FichaExistente'
+import { AltaDistinta } from '../../../lib/altasErrores'
+import { useIdAlta } from '../../../lib/idAlta'
 import { etapasOrdenadas } from '../lib/catalogos'
 import { limpiarCampos, validarCampos, validarValor } from '../lib/campos'
 import { crearCuenta, editarCuenta, traducirError, type CambiosCuenta, type Responsable } from '../lib/datos'
@@ -66,6 +69,8 @@ export default function FormCuenta({
   const [errores, setErrores] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const alta = useIdAlta()
+  const [existente, setExistente] = useState<string | null>(null)
   const nombreRef = useRef<HTMLInputElement>(null)
   const set = <K extends keyof Estado>(k: K, v: Estado[K]) => setF((x) => ({ ...x, [k]: v }))
 
@@ -100,9 +105,12 @@ export default function FormCuenta({
     }
     setGuardando(true)
     setError(null)
+    setExistente(null)
     try {
-      onGuardada(cuenta ? await editarCuenta(cuenta.id, datos) : await crearCuenta(datos))
+      onGuardada(cuenta ? await editarCuenta(cuenta.id, datos) : await crearCuenta(alta.id(), datos))
+      alta.renovar()
     } catch (err) {
+      if (err instanceof AltaDistinta) setExistente(err.id)
       setError(traducirError(err, { entidad: 'cuenta', etiquetas: Object.fromEntries(defs.map((d) => [d.clave, d.etiqueta])) }))
     } finally {
       setGuardando(false)
@@ -206,6 +214,7 @@ export default function FormCuenta({
             {error}
           </p>
         )}
+        {existente && <FichaExistente a={`/crm/cuentas/${existente}`} />}
       </div>
       <div className="form-actions">
         <BotonCancelar />

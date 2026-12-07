@@ -1,5 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react'
 import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
+import FichaExistente from '../../../components/FichaExistente'
+import { AltaDistinta } from '../../../lib/altasErrores'
+import { useIdAlta } from '../../../lib/idAlta'
 import { limpiarCampos, validarCampos, validarValor } from '../lib/campos'
 import { guardarContacto, traducirError } from '../lib/datos'
 import type { AjustesCrm, CampoDef, Contacto } from '../lib/tipos'
@@ -37,6 +40,8 @@ export default function FormContacto({
   const [errores, setErrores] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const alta = useIdAlta()
+  const [existente, setExistente] = useState<string | null>(null)
   const nombreRef = useRef<HTMLInputElement>(null)
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }))
 
@@ -53,6 +58,7 @@ export default function FormContacto({
     }
     setGuardando(true)
     setError(null)
+    setExistente(null)
     try {
       onGuardado(
         await guardarContacto(contacto?.id ?? null, {
@@ -66,9 +72,11 @@ export default function FormContacto({
           etiquetas: partirEtiquetas(f.etiquetas),
           notas: textoNulo(f.notas),
           campos: normalizados,
-        }),
+        }, alta.id()),
       )
+      alta.renovar()
     } catch (err) {
+      if (err instanceof AltaDistinta) setExistente(err.id)
       setError(traducirError(err, { entidad: 'contacto', etiquetas: Object.fromEntries(defs.map((d) => [d.clave, d.etiqueta])) }))
     } finally {
       setGuardando(false)
@@ -137,6 +145,7 @@ export default function FormContacto({
             {error}
           </p>
         )}
+        {existente && <FichaExistente a={`/crm/contactos/${existente}`} />}
       </div>
       <div className="form-actions">
         <BotonCancelar />

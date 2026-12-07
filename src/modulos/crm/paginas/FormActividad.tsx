@@ -1,5 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react'
 import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
+import FichaExistente from '../../../components/FichaExistente'
+import { AltaDistinta } from '../../../lib/altasErrores'
+import { useIdAlta } from '../../../lib/idAlta'
 import { guardarActividad, traducirError } from '../lib/datos'
 import type { Actividad, Contacto, TipoActividad } from '../lib/tipos'
 import { TIPOS_ACTIVIDAD, textoNulo } from '../lib/vistas'
@@ -37,6 +40,8 @@ export default function FormActividad({
   const original = useRef(JSON.stringify(f))
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const alta = useIdAlta()
+  const [existente, setExistente] = useState(false)
   const asuntoRef = useRef<HTMLInputElement>(null)
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
 
@@ -44,6 +49,7 @@ export default function FormActividad({
     e.preventDefault()
     setGuardando(true)
     setError(null)
+    setExistente(false)
     try {
       onGuardada(
         await guardarActividad(actividad?.id ?? null, {
@@ -53,9 +59,11 @@ export default function FormActividad({
           fecha: deLocal(f.fecha),
           asunto: f.asunto.trim(),
           detalle: textoNulo(f.detalle),
-        }),
+        }, alta.id()),
       )
+      alta.renovar()
     } catch (err) {
+      if (err instanceof AltaDistinta) setExistente(true)
       setError(traducirError(err))
     } finally {
       setGuardando(false)
@@ -112,6 +120,8 @@ export default function FormActividad({
             {error}
           </p>
         )}
+        {/* La actividad no tiene ficha propia: se abre la que la lista */}
+        {existente && <FichaExistente a={contactoId ? `/crm/contactos/${contactoId}` : `/crm/cuentas/${cuentaId}`} />}
       </div>
       <div className="form-actions">
         <BotonCancelar />
