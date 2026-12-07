@@ -9,7 +9,7 @@
 -- transacción de la sección 0. Nunca muestra valores de la base: solo
 -- conteos, códigos (SQLSTATE) y nombres de funciones o tablas.
 --
--- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, 09d-bloqueo.sql para la 21 y 24-inventario.sql para la 22) y las cuentas de prueba de
+-- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, 09d-bloqueo.sql para la 21, 24-inventario.sql para la 22 y 25-terceros.sql para la 23, con 02d-auditoria-exentas.sql) y las cuentas de prueba de
 -- node tools/instalar/cuentas-prueba.mjs (instalador.cuentas_prueba con qa,
 -- miembro y admin). Sin una cuenta, sus casos salen OMITIDO.
 --
@@ -78,13 +78,21 @@
 --      negativas, conteo con saldo visto y suma por clave, huella del
 --      costo, archivados, niveles, importación, tope de líneas y anónimo;
 --      saldos contra libro y costos contra saldos tras cada caso
+--  23) terceros: lectura, alta y borrado por permiso, documento normalizado
+--      y único, DV calculado y comprobado, roles, rol a demanda, contactos,
+--      historial con supresión, copias de las referencias (cerradas fuera
+--      de borrador), lectura desde compras, módulo inactivo, importación
+--      simulada y real con repetidos, avisos, topes y tiempo, exportación,
+--      anónimo y privilegios de cada función, freno de la auditoría y
+--      búsqueda
 -- Las secciones 8 a 11 salen OMITIDO si falta su archivo de 05 a 09; la 12
 -- y la 13, si falta 21-crm.sql; la 14, si falta 01b-ultimo-administrador.sql;
 -- la 15, si falta 21c-crm-exportar.sql; la 16, si falta 00b-contrato-tabla.sql
 -- (sus casos del CRM, si falta 21d-crm-contrato.sql); la 17, si falta
 -- 09b-numeracion.sql; la 18, si falta 09c-estados.sql; la 19, si falta
 -- 22-catalogo.sql; la 20, si falta 02b-auditoria-freno.sql; la 21, si falta
--- 09d-bloqueo.sql, y la 22, si falta 24-inventario.sql.
+-- 09d-bloqueo.sql; la 22, si falta 24-inventario.sql, y la 23, si falta
+-- 25-terceros.sql.
 -- ============================================================
 
 begin;
@@ -4648,6 +4656,722 @@ begin
   end if;
 
   perform pg_temp.prueba_rls_inv_rol(v_miembro, null);
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('rls.res', current_setting('rls.res') || r, true);
+end $$;
+
+-- ============ 23) Terceros: permisos, identificación, roles, historial, referencias, importación y exportación ============
+-- 25-terceros.sql con terceros activo en la transacción (se deshace). Roles
+-- de prueba prueba-rls-ter-ver (app_terceros), -edit (más edit_terceros),
+-- -exp (más exportar_terceros), -solo-edit (edit_terceros sin lectura),
+-- -compras (app_compras) y -pub (lectura, edición y el permiso de la
+-- transición de prueba), que se asignan y quitan a la cuenta miembro como
+-- postgres entre casos. Para las referencias, postgres crea las tablas
+-- prueba_rls_ter_docs (con máquina de estados: borrador y publicado) y
+-- prueba_rls_ter_opc (tercero opcional) y les aplica
+-- terceros_aplicar_referencia. Cada sentencia de una sesión corre en
+-- pg_temp.prueba_rls_ter_como, que devuelve «entró», «N filas», el valor
+-- leído o el SQLSTATE con su pista o su restricción. Los correos se arman
+-- con chr(64). Los casos corren en el orden en que se apoyan; 23.2 y 23.1
+-- van al final, con filas en todo. Los del vínculo con el CRM (23.31 y
+-- 23.32) llegan con 25b-terceros-crm.sql.
+do $$
+declare
+  r text := '';
+  v text;
+  w text;
+  v_x text;
+  v_n int;
+  v_m int;
+  v_k int;
+  v_miembro uuid := nullif(current_setting('rls.miembro'), '')::uuid;
+  v_admin uuid := nullif(current_setting('rls.admin'), '')::uuid;
+  v_jm text;
+  v_ja text;
+  v_otro uuid := gen_random_uuid();
+  v_real_ver boolean;
+  v_real_edit boolean;
+  v_real_exp boolean;
+  v_correo text := 'PRUEBA.RLS' || chr(64) || 'EJEMPLO.TEST';
+  v_f uuid := gen_random_uuid();
+  v_c uuid := gen_random_uuid();
+  v_t1 uuid := gen_random_uuid();
+  v_t4 uuid := gen_random_uuid();
+  v_t8 uuid := gen_random_uuid();
+  v_t9 uuid := gen_random_uuid();
+  v_td uuid := gen_random_uuid();
+  v_ta uuid := gen_random_uuid();
+  v_tb uuid := gen_random_uuid();
+  v_c2 uuid := gen_random_uuid();
+  v_c3 uuid := gen_random_uuid();
+  v_d1 uuid := gen_random_uuid();
+  v_da uuid := gen_random_uuid();
+  v_db uuid := gen_random_uuid();
+  v_d28 uuid := gen_random_uuid();
+  v_t0 timestamptz;
+  v_ms int;
+  v_tope text;
+begin
+  if current_setting('rls.txid', true) is distinct from txid_current()::text then
+    raise exception 'rls-simulacion: correr el archivo entero de una vez (BEGIN … ROLLBACK), no una sección suelta';
+  end if;
+  if to_regclass('public.terceros') is null or to_regprocedure('public.terceros_importar(jsonb,boolean)') is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 23    terceros · falta 25-terceros.sql', true);
+    return;
+  end if;
+  if v_miembro is null or v_admin is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 23    terceros · faltan las cuentas miembro o admin', true);
+    return;
+  end if;
+  v_jm := json_build_object('sub', v_miembro, 'role', 'authenticated', 'aal', 'aal1')::text;
+  v_ja := json_build_object('sub', v_admin, 'role', 'authenticated', 'aal', 'aal2')::text;
+
+  -- Datos de prueba, como postgres: módulo activo, roles de prueba y un
+  -- tercero fijo con rol, contacto e historial
+  perform set_config('request.jwt.claims', '', true);
+  begin
+    insert into public.modulos_instalacion (slug, activo) values ('terceros', true)
+    on conflict (slug) do update set activo = true;
+  exception when others then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 23    terceros · no se pudo activar el módulo en la transacción: ' || sqlstate, true);
+    return;
+  end;
+  delete from public.user_roles where user_id = v_miembro and role like 'prueba-rls-%';
+  insert into public.roles (name, permissions) values
+    ('prueba-rls-ter-ver', array['app_terceros']),
+    ('prueba-rls-ter-edit', array['app_terceros', 'edit_terceros']),
+    ('prueba-rls-ter-exp', array['app_terceros', 'edit_terceros', 'exportar_terceros']),
+    ('prueba-rls-ter-solo-edit', array['edit_terceros']),
+    ('prueba-rls-ter-compras', array['app_compras']),
+    ('prueba-rls-ter-pub', array['app_terceros', 'edit_terceros', 'prueba_rls_ter_publicar']);
+
+  -- Permisos que la cuenta miembro ya tiene por un rol de la instalación: los
+  -- casos que los niegan salen OMITIDO
+  perform set_config('request.jwt.claims', v_jm, true);
+  v_real_ver := public.puede_ver_app('terceros');
+  v_real_edit := public.has_perm('edit_terceros');
+  v_real_exp := public.has_perm('exportar_terceros');
+  perform set_config('request.jwt.claims', '', true);
+
+  insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres, apellidos, telefono)
+  values (v_f, 'natural', 'cc', '1020304', 'Prueba RLS', 'Fijo', '3000000');
+  insert into public.terceros_roles (tercero_id, rol, condicion_pago_dias) values (v_f, 'proveedor', 30);
+  insert into public.terceros_contactos (id, tercero_id, nombre) values (v_c, v_f, 'Prueba RLS contacto');
+
+  -- Tablas de documentos de prueba con la referencia (obligatoria con
+  -- máquina de estados y opcional sin ella)
+  create table public.prueba_rls_ter_docs (id uuid primary key default gen_random_uuid(), estado text not null default 'borrador', nota text);
+  alter table public.prueba_rls_ter_docs disable row level security;
+  grant select, insert, update, delete on public.prueba_rls_ter_docs to authenticated;
+  perform public.estados_registrar('prueba_rls_ter_docs', 'public.prueba_rls_ter_docs'::regclass);
+  insert into public.estados (entidad, clave, nombre, categoria, inicial, orden) values
+    ('prueba_rls_ter_docs', 'borrador', 'Borrador', 'borrador', true, 1),
+    ('prueba_rls_ter_docs', 'publicado', 'Publicado', 'hecho', false, 2);
+  insert into public.estados_transiciones (entidad, desde, hacia, permiso) values
+    ('prueba_rls_ter_docs', 'borrador', 'publicado', 'prueba_rls_ter_publicar');
+  perform public.terceros_aplicar_referencia('public.prueba_rls_ter_docs', 'compras');
+  create table public.prueba_rls_ter_opc (id uuid primary key default gen_random_uuid(), nota text);
+  alter table public.prueba_rls_ter_opc disable row level security;
+  grant select, insert, update on public.prueba_rls_ter_opc to authenticated;
+  perform public.terceros_aplicar_referencia('public.prueba_rls_ter_opc', 'compras', false);
+
+  -- Funciones temporales de la prueba (pg_temp, se deshacen con todo)
+  create function pg_temp.prueba_rls_ter_rol(p_miembro uuid, p_rol text) returns void language plpgsql as $f$
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    delete from public.user_roles where user_id = p_miembro and role like 'prueba-rls-ter-%';
+    if p_rol is not null then
+      insert into public.user_roles (user_id, role) values (p_miembro, p_rol);
+    end if;
+  end;
+  $f$;
+
+  -- Ejecuta p_sql con la sesión de p_claims (como authenticated) o, con
+  -- null, como postgres: una consulta devuelve su primer valor; un insert,
+  -- «entró»; un update o un delete, «N filas»; un error, el SQLSTATE con su
+  -- pista o el nombre de la restricción
+  create function pg_temp.prueba_rls_ter_como(p_claims text, p_sql text) returns text language plpgsql as $f$
+  declare
+    v text;
+    w text;
+    c text;
+    n bigint;
+  begin
+    perform set_config('request.jwt.claims', coalesce(p_claims, ''), true);
+    if p_claims is not null then
+      set local role authenticated;
+    end if;
+    begin
+      if p_sql ~* '^[[:space:]]*(select|with)' then
+        execute p_sql into v;
+        v := coalesce(v, 'nulo');
+      else
+        execute p_sql;
+        get diagnostics n = row_count;
+        v := case when p_sql ~* '^[[:space:]]*insert' then 'entró' else n || ' filas' end;
+      end if;
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint, c = constraint_name;
+      v := rtrim(sqlstate || ' ' || coalesce(nullif(w, ''), c, ''));
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    return v;
+  end;
+  $f$;
+
+  -- 23.3 Con edit_terceros: jurídica con el NIT escrito con puntos y DV, y
+  -- con autoría falsa
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social, created_by, created_at)
+          values (%L, ''juridica'', ''nit'', ''900.123.456-8'', ''Prueba RLS uno'', %L, ''2000-01-01'')', v_t1, v_otro));
+  v := v || coalesce((select ' ' || t.numero_documento || ' DV ' || t.digito_verificacion
+                             || case when t.created_by = v_miembro then ' autor el miembro' else ' otro autor' end || ' ' || t.creado_via
+                        from public.terceros t where t.id = v_t1), ' sin fila');
+  r := r || E'\n' || case when v = 'entró 900123456 DV 8 autor el miembro manual' then 'OK      ' else 'FALLA   ' end || '23.3  con edit_terceros: jurídica NIT «900.123.456-8» con autoría falsa → entró 900123456 DV 8 autor el miembro manual · ' || v;
+
+  -- 23.4 NIT sin DV (lo calcula), con un DV que no cuadra tras el guion y con
+  -- un DV aparte que no cuadra. La relectura va en su propia sentencia: una
+  -- subconsulta de la misma expresión que llama a prueba_rls_ter_como usa la
+  -- instantánea de antes de la llamada y no ve lo que esta escribió
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social)
+          values (%L, ''juridica'', ''nit'', ''800197268'', ''Prueba RLS cuatro'')', v_t4));
+  v := v || coalesce((select ' DV ' || t.digito_verificacion from public.terceros t where t.id = v_t4), ' sin fila')
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social)
+          values (''juridica'', ''nit'', ''900123456-7'', ''Prueba RLS dv'')')
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, digito_verificacion, razon_social)
+          values (''juridica'', ''nit'', ''900123456'', 7, ''Prueba RLS dv'')');
+  r := r || E'\n' || case when v = 'entró DV 4 / 23514 terceros_dv / 23514 terceros_dv_check' then 'OK      ' else 'FALLA   ' end || '23.4  NIT 800197268 sin DV; «900123456-7»; 900123456 con DV 7 aparte → entró DV 4 / 23514 terceros_dv / 23514 terceros_dv_check · ' || v;
+
+  -- 23.5 terceros_dv en sus casos de borde
+  v := coalesce(public.terceros_dv('900000002')::text, 'nulo') || ' / ' || coalesce(public.terceros_dv('900000009')::text, 'nulo')
+       || ' / ' || coalesce(public.terceros_dv('12A')::text, 'nulo') || ' / ' || coalesce(public.terceros_dv(repeat('1', 16))::text, 'nulo');
+  r := r || E'\n' || case when v = '1 / 0 / nulo / nulo' then 'OK      ' else 'FALLA   ' end || '23.5  terceros_dv de 900000002, 900000009, 12A y 16 cifras → 1 / 0 / nulo / nulo · ' || v;
+
+  -- 23.6 Seis altas que rechaza un check (se compara el SQLSTATE; el detalle
+  -- trae la restricción)
+  v := '';
+  w := '';
+  foreach v_x in array array[
+    'insert into public.terceros (naturaleza, tipo_documento, numero_documento, digito_verificacion, nombres) values (''natural'', ''cc'', ''1020305'', 3, ''Prueba RLS'')',
+    'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''0123'', ''Prueba RLS'')',
+    'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''cc'', ''1020306'', ''Prueba RLS'')',
+    'insert into public.terceros (naturaleza, tipo_documento, numero_documento, apellidos) values (''natural'', ''cc'', ''1020307'', ''Prueba RLS'')',
+    'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social, nombres) values (''juridica'', ''nit'', ''900000002'', ''Prueba RLS'', ''Prueba'')',
+    'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', ''90012345A'', ''Prueba RLS'')'] loop
+    v_x := pg_temp.prueba_rls_ter_como(v_jm, v_x);
+    v := v || ' ' || split_part(v_x, ' ', 1);
+    w := w || ' ' || v_x;
+  end loop;
+  r := r || E'\n' || case when v = ' 23514 23514 23514 23514 23514 23514' then 'OK      ' else 'FALLA   ' end || '23.6  CC con DV, CC 0123, jurídica con CC, natural sin nombres, jurídica con nombres y NIT con letras → 23514 ×6 ·' || w;
+
+  -- 23.7 Documento único también entre archivados; el mismo número con otro tipo entra
+  v := pg_temp.prueba_rls_ter_como(v_jm,
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', ''900123456'', ''Prueba RLS otra'')')
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros set archivado_en = now() where id = %L', v_t1))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', ''900123456'', ''Prueba RLS otra'')')
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''900123456'', ''Prueba RLS cc'')');
+  update public.terceros set archivado_en = null where id = v_t1;
+  r := r || E'\n' || case when v = '23505 terceros_documento_unico / 1 filas / 23505 terceros_documento_unico / entró' then 'OK      ' else 'FALLA   ' end || '23.7  otro (nit, 900123456); archivar el primero y volver a crearlo; CC 900123456 → 23505 / 23505 / entró · ' || v;
+
+  -- 23.8 Normalización: CE con espacios y puntos, correo en mayúsculas, país
+  -- nulo y nombres con espacios de más
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres, email, pais)
+          values (%L, ''natural'', ''ce'', '' ab 12.345 '', ''  Ana   María '', %L, null)', v_t8, v_correo));
+  v := v || coalesce((select ' ' || t.numero_documento
+                           || case when t.email = lower(v_correo) then ' correo en minúsculas' else ' correo sin normalizar' end
+                           || case when t.pais = (select i.pais from public.instalacion i where i.id = 1) then ' país de la instalación' else ' otro país' end
+                           || ' «' || t.nombre || '»'
+                      from public.terceros t where t.id = v_t8), ' sin fila');
+  r := r || E'\n' || case when v = 'entró AB12345 correo en minúsculas país de la instalación «Ana María»' then 'OK      ' else 'FALLA   ' end || '23.8  CE « ab 12.345 », correo en mayúsculas, país nulo y «  Ana   María » → AB12345 / minúsculas / el de instalacion / «Ana María» · ' || v;
+
+  -- 23.9 Alta con el id del cliente y el mismo insert otra vez: la llave
+  -- primaria es la que se comprueba primero
+  w := format('insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres)
+               values (%L, ''natural'', ''cc'', ''1020399'', ''Prueba RLS nueve'')', v_t9);
+  v := pg_temp.prueba_rls_ter_como(v_jm, w) || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, w);
+  r := r || E'\n' || case when v = 'entró / 23505 terceros_pkey' then 'OK      ' else 'FALLA   ' end || '23.9  alta con id del cliente y el mismo insert repetido → entró / 23505 terceros_pkey · ' || v;
+
+  -- 23.10 Roles con edit_terceros
+  v := '';
+  w := '';
+  foreach v_x in array array[
+    format('insert into public.terceros_roles (tercero_id, rol, condicion_pago_dias, moneda) values (%L, ''proveedor'', 30, ''USD'')', v_t1),
+    format('insert into public.terceros_roles (tercero_id, rol, condicion_pago_dias) values (%L, ''cliente'', 400)', v_t1),
+    format('insert into public.terceros_roles (tercero_id, rol) values (%L, ''socio'')', v_t1),
+    format('insert into public.terceros_roles (tercero_id, rol) values (%L, ''proveedor'')', v_t1),
+    format('insert into public.terceros_roles (tercero_id, rol, moneda) values (%L, ''cliente'', ''usd'')', v_t1)] loop
+    v_x := pg_temp.prueba_rls_ter_como(v_jm, v_x);
+    v := v || ' ' || split_part(v_x, ' ', 1);
+    w := w || ' ' || v_x;
+  end loop;
+  r := r || E'\n' || case when v = ' entró 23514 23514 23505 23514' then 'OK      ' else 'FALLA   ' end || '23.10 proveedor 30 USD; plazo 400; rol socio; proveedor repetido; moneda usd → entró / 23514 / 23514 / 23505 / 23514 ·' || w;
+
+  -- 23.11 Rol a demanda: solo el dueño; crea con creado_via regla y deja
+  -- historial; sobre un rol que ya está no cambia nada
+  v := pg_temp.prueba_rls_ter_como(v_jm, format('select public.terceros_rol_asegurar(%L, ''cliente'')', v_t4));
+  perform public.terceros_rol_asegurar(v_t4, 'cliente');
+  perform public.terceros_rol_asegurar(v_t1, 'proveedor');
+  v := v || ' / ' || coalesce((select r2.creado_via from public.terceros_roles r2 where r2.tercero_id = v_t4 and r2.rol = 'cliente'), 'sin rol')
+       || case when exists (select 1 from public.terceros_cambios c
+                             where c.tercero_id = v_t4 and c.entidad = 'rol' and c.entidad_id = 'cliente' and c.operacion = 'insert')
+               then ' con historial' else ' sin historial' end
+       || ' / ' || case when (select count(*) from public.terceros_roles r2 where r2.tercero_id = v_t1) = 1
+                         and exists (select 1 from public.terceros_roles r2 where r2.tercero_id = v_t1 and r2.rol = 'proveedor' and r2.creado_via = 'manual')
+                        then 'sin cambio' else 'cambió' end;
+  r := r || E'\n' || case when v = '42501 / regla con historial / sin cambio' then 'OK      ' else 'FALLA   ' end || '23.11 terceros_rol_asegurar como miembro; como postgres sin rol y con rol → 42501 / regla con historial / sin cambio · ' || v;
+
+  -- 23.12 Contactos: con edit_terceros crea, cambia y borra; con solo
+  -- app_terceros no crea ni borra
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros_contactos (id, tercero_id, nombre) values (%L, %L, ''Prueba RLS contacto dos'')', v_c2, v_t1))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros_contactos set cargo = ''Prueba'' where id = %L', v_c2))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('delete from public.terceros_contactos where id = %L', v_c2));
+  if v_real_edit then
+    r := r || E'\nOMITIDO 23.12 contactos sin edit_terceros · la cuenta miembro ya tiene edit_terceros por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-ver');
+    v := v || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+                'insert into public.terceros_contactos (tercero_id, nombre) values (%L, ''Prueba RLS contacto tres'')', v_t1))
+           || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('delete from public.terceros_contactos where id = %L', v_c));
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+    r := r || E'\n' || case when v = 'entró / 1 filas / 1 filas / 42501 / 0 filas' then 'OK      ' else 'FALLA   ' end || '23.12 contacto con edit_terceros: crea, cambia y borra; con app_terceros: crea y borra → entró / 1 filas / 1 filas / 42501 / 0 filas · ' || v;
+  end if;
+
+  -- 23.13 Historial: solo lo que cambia, sin autoría del contrato; la API no
+  -- lo escribe; un contacto borrado deja una sola fila delete sin datos
+  w := pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros set telefono = ''3222222'' where id = %L', v_t1));
+  v := coalesce((select case when c.campos = array['telefono'] and not (c.antes ? 'updated_by') and not (c.despues ? 'updated_by')
+                              then 'campos {telefono} sin updated_by' else 'campos ' || c.campos::text end
+                   from public.terceros_cambios c
+                  where c.tercero_id = v_t1 and c.entidad = 'tercero' and c.operacion = 'update'
+                  order by c.id desc limit 1), 'sin fila ' || w)
+       -- authenticated no tiene INSERT en terceros_cambios a propósito: se
+       -- compara solo el SQLSTATE (la pista del servidor varía)
+       || ' / ' || split_part(pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros_cambios (tercero_id, entidad, entidad_id, operacion) values (%L, ''tercero'', %L, ''update'')', v_t1, v_t1)), ' ', 1);
+  insert into public.terceros_contactos (id, tercero_id, nombre, email) values (v_c3, v_t1, 'Prueba RLS contacto cuatro', lower(v_correo));
+  update public.terceros_contactos set cargo = 'Prueba' where id = v_c3;
+  delete from public.terceros_contactos where id = v_c3;
+  select count(*), count(*) filter (where c.operacion = 'delete' and c.antes is null and c.despues is null)
+    into v_n, v_m from public.terceros_cambios c where c.entidad = 'contacto' and c.entidad_id = v_c3::text;
+  v := v || ' / ' || v_n || ' fila ' || case when v_m = 1 then 'delete sin datos' else 'con datos' end;
+  r := r || E'\n' || case when v = 'campos {telefono} sin updated_by / 42501 / 1 fila delete sin datos' then 'OK      ' else 'FALLA   ' end || '23.13 historial de un teléfono; insert del miembro; contacto borrado → campos {telefono} sin updated_by / 42501 / 1 fila delete sin datos · ' || v;
+
+  -- 23.14 Borrado: el miembro no borra; el administrador borra uno sin
+  -- referencias (supresión del historial y fila en la auditoría) y no uno
+  -- referido por un documento
+  insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres, telefono)
+  values (v_td, 'natural', 'cc', '1020314', 'Prueba RLS borrar', '3000001');
+  insert into public.terceros_roles (tercero_id, rol) values (v_td, 'cliente');
+  insert into public.terceros_contactos (tercero_id, nombre) values (v_td, 'Prueba RLS contacto borrar');
+  update public.terceros set telefono = '3000002' where id = v_td;
+  insert into public.prueba_rls_ter_docs (id, tercero_id) values (v_d1, v_t1);
+  v := pg_temp.prueba_rls_ter_como(v_jm, format('delete from public.terceros where id = %L', v_t8))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_ja, format('delete from public.terceros where id = %L', v_td));
+  select count(*), count(*) filter (where c.operacion = 'delete' and c.entidad = 'tercero' and c.antes is null and c.despues is null)
+    into v_n, v_m from public.terceros_cambios c where c.tercero_id = v_td;
+  v := v || ' ' || v_n || ' en historial' || case when v_m = 1 then ' sin datos' else ' con datos' end
+       || case when exists (select 1 from public.audit_log a where a.action = 'terceros.delete' and a.entity_id = v_td::text)
+               then ' con auditoría' else ' sin auditoría' end
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_ja, format('delete from public.terceros where id = %L', v_t1));
+  r := r || E'\n' || case when v = '0 filas / 1 filas 1 en historial sin datos con auditoría / 23503 prueba_rls_ter_docs_tercero_id_fkey' then 'OK      ' else 'FALLA   ' end || '23.14 miembro con edit_terceros borra; admin borra uno sin referencias y uno referido → 0 filas / 1 filas, una fila delete sin datos y auditoría / 23503 · ' || v;
+
+  -- 23.15 Copias: en el alta ignora las del cliente; un tercero archivado no
+  -- entra; renombrar no cambia la copia; tercero_nombre nulo la refresca; en
+  -- la opcional, sin tercero las copias son nulas
+  w := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.prueba_rls_ter_docs (id, tercero_id, tercero_nombre, tercero_numero_documento, tercero_dv)
+          values (%L, %L, ''Falso'', ''1'', 1)', v_da, v_t4));
+  v := case when w = 'entró' and (select d.tercero_nombre = 'Prueba RLS cuatro' and d.tercero_numero_documento = '800197268'
+                                         and d.tercero_dv = 4
+                                    from public.prueba_rls_ter_docs d where d.id = v_da)
+            then 'copias reales' else w end;
+  update public.terceros set archivado_en = now() where id = v_t9;
+  v := v || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.prueba_rls_ter_docs (tercero_id) values (%L)', v_t9));
+  update public.terceros set archivado_en = null where id = v_t9;
+  update public.terceros set razon_social = 'Prueba RLS cuatro renombrado' where id = v_t4;
+  v := v || ' / ' || case when (select d.tercero_nombre from public.prueba_rls_ter_docs d where d.id = v_da) = 'Prueba RLS cuatro'
+                          then 'la copia no cambia' else 'la copia cambió' end;
+  w := pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set tercero_nombre = null where id = %L', v_da));
+  v := v || ' / ' || case when w = '1 filas'
+                               and (select d.tercero_nombre from public.prueba_rls_ter_docs d where d.id = v_da) = 'Prueba RLS cuatro renombrado'
+                          then 'copia refrescada' else w end;
+  w := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.prueba_rls_ter_opc (id, tercero_nombre, tercero_tipo_documento) values (%L, ''Falso'', ''cc'')', v_db));
+  v := v || ' / ' || w || case when (select d.tercero_id is null and d.tercero_nombre is null and d.tercero_tipo_documento is null
+                                            and d.tercero_numero_documento is null and d.tercero_dv is null
+                                       from public.prueba_rls_ter_opc d where d.id = v_db) then ' con las copias nulas' else ' con copias' end;
+  w := pg_temp.prueba_rls_ter_como(v_jm, format('insert into public.prueba_rls_ter_opc (tercero_id) values (%L)', v_t4));
+  v := v || ' / ' || case when w = 'entró' and exists (select 1 from public.prueba_rls_ter_opc d
+                                                       where d.tercero_id = v_t4 and d.tercero_nombre = 'Prueba RLS cuatro renombrado'
+                                                         and d.tercero_numero_documento = '800197268')
+                          then 'copias reales' else w end;
+  r := r || E'\n' || case when v = 'copias reales / 23514 terceros_archivado / la copia no cambia / copia refrescada / entró con las copias nulas / copias reales' then 'OK      ' else 'FALLA   ' end || '23.15 copias falsas en el alta; tercero archivado; renombrar; tercero_nombre nulo; opcional sin tercero y con tercero → reales / 23514 terceros_archivado / no cambia / refrescada / nulas / reales · ' || v;
+
+  -- 23.16 Con solo app_compras (fila compras activa en la transacción, como
+  -- 19.15 con inventario): lee terceros, contactos y roles, no el historial
+  if v_real_ver then
+    r := r || E'\nOMITIDO 23.16 lector desde compras · la cuenta miembro ya ve Terceros por un rol de la instalación';
+  else
+    begin
+      insert into public.modulos_instalacion (slug, activo) values ('compras', true)
+      on conflict (slug) do update set activo = true;
+      v := '';
+    exception when others then v := sqlstate;
+    end;
+    if v <> '' then
+      r := r || E'\nOMITIDO 23.16 lector desde compras · no se pudo activar compras en la transacción: ' || v;
+    else
+      perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-compras');
+      v := case when pg_temp.prueba_rls_ter_como(v_jm, 'select count(*) from public.terceros') ~ '^[1-9][0-9]*$'
+                     and pg_temp.prueba_rls_ter_como(v_jm, 'select count(*) from public.terceros_contactos') ~ '^[1-9][0-9]*$'
+                     and pg_temp.prueba_rls_ter_como(v_jm, 'select count(*) from public.terceros_roles') ~ '^[1-9][0-9]*$'
+                then 'lee ×3' else 'no lee' end
+           || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, 'select count(*) from public.terceros_cambios') || ' filas';
+      update public.modulos_instalacion set activo = false where slug = 'compras';
+      perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+      r := r || E'\n' || case when v = 'lee ×3 / 0 filas' then 'OK      ' else 'FALLA   ' end || '23.16 miembro con solo app_compras lee terceros, contactos, roles e historial → lee ×3 / 0 filas · ' || v;
+    end if;
+  end if;
+
+  -- 23.17 Módulo inactivo: con los tres permisos no lee ni inserta
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-exp');
+  begin
+    update public.modulos_instalacion set activo = false where slug = 'terceros';
+    v := '';
+  exception when others then v := sqlstate;
+  end;
+  if v <> '' then
+    r := r || E'\nOMITIDO 23.17 módulo inactivo · no se pudo desactivar terceros en la transacción: ' || v;
+  else
+    v := pg_temp.prueba_rls_ter_como(v_jm, 'select count(*) from public.terceros') || ' filas / '
+         || pg_temp.prueba_rls_ter_como(v_jm,
+           'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''1020317'', ''Prueba RLS'')');
+    update public.modulos_instalacion set activo = true where slug = 'terceros';
+    r := r || E'\n' || case when v = '0 filas / 42501' then 'OK      ' else 'FALLA   ' end || '23.17 módulo inactivo: miembro con los tres permisos lee e inserta → 0 filas / 42501 · ' || v;
+  end if;
+
+  -- 23.18 Importación simulada: un NIT nuevo sin DV, uno existente con otro
+  -- teléfono y una CC con letras; nada queda escrito
+  w := jsonb_build_array(
+         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '900000002',
+                            'razon_social', 'Prueba RLS importada', 'email', v_correo,
+                            'roles', jsonb_build_object('proveedor', '{}'::jsonb)),
+         jsonb_build_object('fila', 2, 'tipo_documento', 'nit', 'numero_documento', '900123456', 'telefono', '3111111'),
+         jsonb_build_object('fila', 3, 'naturaleza', 'natural', 'tipo_documento', 'cc', 'numero_documento', '12AB3', 'nombres', 'Prueba RLS'))::text;
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select (x ->> ''crear'') || '' crear / '' || (x ->> ''actualizar'') || '' actualizar / '' || (x ->> ''error'') || '' error''
+            from public.terceros_importar(%L::jsonb, true) x', w));
+  v := v || case when not exists (select 1 from public.terceros t where t.numero_documento = '900000002')
+                      and (select t.telefono from public.terceros t where t.id = v_t1) = '3222222'
+                 then ' y nada escrito' else ' y escribió' end;
+  r := r || E'\n' || case when v = '1 crear / 1 actualizar / 1 error y nada escrito' then 'OK      ' else 'FALLA   ' end || '23.18 importar simulado: NIT nuevo, existente con otro teléfono, CC con letras → 1 crear / 1 actualizar / 1 error y nada escrito · ' || v;
+
+  -- 23.19 La misma importación sin simular; luego las válidas con el número
+  -- escrito con puntos y guion y el correo en mayúsculas: sin cambio y sin
+  -- historial nuevo
+  select count(*) into v_k from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.importar';
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select (x ->> ''crear'') || '' crear / '' || (x ->> ''actualizar'') || '' actualizar / '' || (x ->> ''error'') || '' error''
+            from public.terceros_importar(%L::jsonb, false) x', w));
+  v := v || case when exists (select 1 from public.terceros t
+                               join public.terceros_roles r2 on r2.tercero_id = t.id and r2.rol = 'proveedor' and r2.creado_via = 'importacion'
+                              where t.tipo_documento = 'nit' and t.numero_documento = '900000002' and t.creado_via = 'importacion')
+                 then ' importacion en tercero y rol' else ' sin creado_via importacion' end
+       || ' ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.importar') - v_k) || ' en auditoría';
+  select count(*) into v_n from public.terceros_cambios c
+   where c.tercero_id in (v_t1, (select t.id from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = '900000002'));
+  w := jsonb_build_array(
+         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '900.000.002-1',
+                            'razon_social', 'Prueba RLS importada', 'email', v_correo,
+                            'roles', jsonb_build_object('proveedor', '{}'::jsonb)),
+         jsonb_build_object('fila', 2, 'tipo_documento', 'NIT', 'numero_documento', '900.123.456-8', 'telefono', ' 3111111 '))::text;
+  v := v || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select ''sin_cambio '' || (x ->> ''sin_cambio'') from public.terceros_importar(%L::jsonb, false) x', w));
+  select count(*) into v_m from public.terceros_cambios c
+   where c.tercero_id in (v_t1, (select t.id from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = '900000002'));
+  v := v || case when v_m = v_n then ' sin historial nuevo' else ' con ' || (v_m - v_n) || ' filas de historial nuevas' end;
+  r := r || E'\n' || case when v = '1 crear / 1 actualizar / 1 error importacion en tercero y rol 1 en auditoría / sin_cambio 2 sin historial nuevo' then 'OK      ' else 'FALLA   ' end || '23.19 importar sin simular y reimportar normalizado → creado_via importacion en tercero y rol, una fila terceros.importar / sin_cambio 2 sin historial nuevo · ' || v;
+
+  -- 23.20 Repetidos en el lote (el mismo NIT escrito de dos formas) y una
+  -- fila sin número: las tres con error y nada escrito
+  select count(*) into v_n from public.terceros;
+  w := jsonb_build_array(
+         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '800.000.001', 'razon_social', 'Prueba RLS a'),
+         jsonb_build_object('fila', 2, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '800000001', 'razon_social', 'Prueba RLS b'),
+         jsonb_build_object('fila', 3, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'razon_social', 'Prueba RLS c'))::text;
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select (x ->> ''crear'') || '' crear / '' || (x ->> ''error'') || '' error'' from public.terceros_importar(%L::jsonb, false) x', w));
+  v := v || case when (select count(*) from public.terceros) = v_n then ' y nada escrito' else ' y escribió' end;
+  r := r || E'\n' || case when v = '0 crear / 3 error y nada escrito' then 'OK      ' else 'FALLA   ' end || '23.20 lote con el mismo NIT dos veces y una fila sin número → 0 crear / 3 error y nada escrito · ' || v;
+
+  -- 23.21 Avisos: CC con el número de un NIT que existe; NIT de diez cifras
+  -- con el DV pegado (se escribe tal cual); NIT de diez cifras que empieza
+  -- por 1 (sin aviso)
+  w := jsonb_build_array(
+         jsonb_build_object('fila', 1, 'naturaleza', 'natural', 'tipo_documento', 'cc', 'numero_documento', '800197268', 'nombres', 'Prueba RLS'),
+         jsonb_build_object('fila', 2, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '9001234568', 'razon_social', 'Prueba RLS pegado'),
+         jsonb_build_object('fila', 3, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '1020304050', 'razon_social', 'Prueba RLS diez'))::text;
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select string_agg((f ->> ''accion'') || coalesce('' '' || (select string_agg(a ->> ''pista'', '','') from jsonb_array_elements(f -> ''avisos'') a), ''''),
+                            '' / '' order by (f ->> ''fila'')::int)
+            from public.terceros_importar(%L::jsonb, false) x, jsonb_array_elements(x -> ''filas'') f', w));
+  v := v || case when exists (select 1 from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = '9001234568'
+                                and t.digito_verificacion = public.terceros_dv('9001234568'))
+                 then ' / escrito tal cual' else ' / separado o ausente' end;
+  r := r || E'\n' || case when v = 'crear terceros_mismo_numero / crear terceros_dv_pegado / crear / escrito tal cual' then 'OK      ' else 'FALLA   ' end || '23.21 CC con número de un NIT; NIT 9001234568; NIT 1020304050 → crear con aviso terceros_mismo_numero / crear con aviso terceros_dv_pegado y sin separar / crear · ' || v;
+
+  -- 23.22 Importar sin edit_terceros y un lote de 501 filas
+  if v_real_edit then
+    r := r || E'\nOMITIDO 23.22 importar sin edit_terceros · la cuenta miembro ya lo tiene por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-ver');
+    v := pg_temp.prueba_rls_ter_como(v_jm, 'select public.terceros_importar(''[]''::jsonb, true)::text');
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+    v := v || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+           'select public.terceros_importar((select jsonb_agg(jsonb_build_object(''fila'', g)) from generate_series(1, 501) g), true)::text');
+    r := r || E'\n' || case when v = '42501 terceros_importar / 22023 terceros_importar_lote' then 'OK      ' else 'FALLA   ' end || '23.22 importar sin edit_terceros y 501 filas → 42501 terceros_importar / 22023 terceros_importar_lote · ' || v;
+  end if;
+
+  -- 23.23 Lote de 500 filas nuevas con rol, simulado como el miembro: tiene
+  -- que caber holgado en el statement_timeout del rol authenticated
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+  select coalesce((select substr(o, char_length('statement_timeout=') + 1)
+                     from pg_catalog.pg_roles x, unnest(x.rolconfig) o
+                    where x.rolname = 'authenticated' and o like 'statement_timeout=%'), 'sin tope')
+    into v_tope;
+  v_t0 := clock_timestamp();
+  v := pg_temp.prueba_rls_ter_como(v_jm,
+         'select ''terminó '' || (x ->> ''crear'')
+            from public.terceros_importar((select jsonb_agg(jsonb_build_object(
+                   ''fila'', g, ''naturaleza'', ''natural'', ''tipo_documento'', ''cc'', ''numero_documento'', (2000000 + g)::text,
+                   ''nombres'', ''Prueba RLS lote '' || g, ''telefono'', ''3000000'',
+                   ''roles'', jsonb_build_object(''cliente'', jsonb_build_object(''condicion_pago_dias'', 30))))
+                 from generate_series(1, 500) g), true) x');
+  v_ms := (extract(epoch from clock_timestamp() - v_t0) * 1000)::int;
+  r := r || E'\n' || case when v = 'terminó 500' and v_ms < 6000 then 'OK      ' else 'FALLA   ' end || '23.23 lote de 500 filas simulado en menos de 6 s → terminó 500 · ' || v || ' en ' || v_ms || ' ms (statement_timeout de authenticated: ' || v_tope || ')';
+
+  -- 23.24 Exportar: sin exportar_terceros se niega y no deja fila; con él,
+  -- {total, filas} con los roles y una fila terceros.exportar
+  if v_real_exp then
+    r := r || E'\nOMITIDO 23.24 exportar sin exportar_terceros · la cuenta miembro ya lo tiene por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-ver');
+    select count(*) into v_k from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.exportar';
+    v := pg_temp.prueba_rls_ter_como(v_jm, 'select public.terceros_exportar()::text');
+    v := v || ' ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.exportar') - v_k);
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-exp');
+    w := pg_temp.prueba_rls_ter_como(v_jm,
+           'select (x ->> ''total'') || case when (x ->> ''total'')::int = jsonb_array_length(x -> ''filas'')
+                                              and jsonb_typeof(x -> ''filas'' -> 0 -> ''roles'') = ''array'' then '' con roles'' else '' sin roles'' end
+              from public.terceros_exportar() x');
+    v := v || ' / ' || case when w ~ '^[1-9][0-9]* con roles$' then 'total con roles' else w end
+         || ' ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.exportar') - v_k);
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+    r := r || E'\n' || case when v = '42501 terceros_exportar 0 / total con roles 1' then 'OK      ' else 'FALLA   ' end || '23.24 exportar con app_terceros sin exportar_terceros; con el permiso → 42501 y ninguna fila / {total, filas} con roles y una fila terceros.exportar · ' || v;
+  end if;
+
+  -- 23.25 Anónimo: sin lectura ni EXECUTE; y los privilegios efectivos de
+  -- cada función terceros_% según el diseño (4.1)
+  v_n := 0;
+  perform set_config('request.jwt.claims', '', true);
+  set local role anon;
+  foreach v_x in array array['select count(*) from public.terceros', 'select count(*) from public.terceros_roles',
+                             'select count(*) from public.terceros_contactos', 'select count(*) from public.terceros_cambios',
+                             'select count(*) from public.terceros_buscar()', 'select public.terceros_importar(''[]''::jsonb, true)',
+                             'select public.terceros_exportar()', 'select public.terceros_puede_leer()',
+                             'select public.terceros_dv(''900123456'')', 'select public.terceros_normalizar_numero(''cc'', ''1'')'] loop
+    begin
+      execute v_x;
+      v_n := v_n + 1;
+    exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+    end;
+  end loop;
+  reset role;
+  v := v_n || ' sin 42501';
+  select string_agg(x.motivo, ', ' order by x.motivo) into w
+    from (select p.oid::regprocedure::text || ' con PUBLIC' as motivo
+            from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.proname like 'terceros\_%'
+             and exists (select 1 from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                          where a.grantee = 0 and a.privilege_type = 'EXECUTE')
+          union all
+          select p.oid::regprocedure::text || ' de anon'
+            from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.proname like 'terceros\_%' and has_function_privilege('anon', p.oid, 'execute')
+          union all
+          select f || ' sin authenticated'
+            from unnest(array['public.terceros_buscar(text,text,text,text,boolean,integer,integer)', 'public.terceros_importar(jsonb,boolean)',
+                              'public.terceros_exportar(text,text,text,boolean)', 'public.terceros_puede_leer()',
+                              'public.terceros_dv(text)', 'public.terceros_normalizar_numero(text,text)']) f
+           where not has_function_privilege('authenticated', f, 'execute')
+          union all
+          select f || ' sin service_role'
+            from unnest(array['public.terceros_dv(text)', 'public.terceros_normalizar_numero(text,text)']) f
+           where not has_function_privilege('service_role', f, 'execute')
+          union all
+          select f || ' de ' || g
+            from unnest(array['public.terceros_aplicar_referencia(regclass,text,boolean)', 'public.terceros_rol_asegurar(uuid,text)',
+                              'public.terceros_preparar()', 'public.terceros_contacto_preparar()', 'public.terceros_registrar_cambio()',
+                              'public.terceros_referencia_preparar()']) f
+           cross join unnest(array['authenticated', 'service_role']) g
+           where has_function_privilege(g, f, 'execute')) x;
+  v := v || ' / ' || coalesce(w, 'privilegios como el diseño');
+  r := r || E'\n' || case when v = '0 sin 42501 / privilegios como el diseño' then 'OK      ' else 'FALLA   ' end || '23.25 anon lee las cuatro tablas y ejecuta las funciones; privilegios efectivos de cada función terceros_% → 0 sin 42501 / como el diseño · ' || v;
+
+  -- 23.26 Con solo edit_terceros (sin lectura): no crea tercero, contacto ni rol
+  if v_real_ver then
+    r := r || E'\nOMITIDO 23.26 edit_terceros sin lectura · la cuenta miembro ya ve Terceros por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-solo-edit');
+    select count(*) into v_n from public.terceros;
+    select count(*) into v_m from public.terceros_contactos;
+    select count(*) into v_k from public.terceros_roles;
+    v := pg_temp.prueba_rls_ter_como(v_jm,
+           'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''1020326'', ''Prueba RLS'')')
+         || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+           'insert into public.terceros_contactos (tercero_id, nombre) values (%L, ''Prueba RLS contacto'')', v_t1))
+         || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+           'insert into public.terceros_roles (tercero_id, rol) values (%L, ''cliente'')', v_t1));
+    v := v || case when (select count(*) from public.terceros) = v_n and (select count(*) from public.terceros_contactos) = v_m
+                        and (select count(*) from public.terceros_roles) = v_k then ' y nada escrito' else ' y escribió' end;
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+    r := r || E'\n' || case when v = '42501 / 42501 / 42501 y nada escrito' then 'OK      ' else 'FALLA   ' end || '23.26 miembro con solo edit_terceros crea un tercero, un contacto y un rol → 42501 ×3 y nada escrito · ' || v;
+  end if;
+
+  -- 23.30 Búsqueda: el NIT como lo muestra formatearDocumento; un término de
+  -- solo separadores o de espacios es como sin término
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-ver');
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select case when exists (select 1 from public.terceros_buscar(''900.123.456-8'') b where (b.fila).id = %L)
+                      then ''encuentra'' else ''no encuentra'' end', v_t1))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+         'select case when (select b.total from public.terceros_buscar(''.-'') b limit 1)
+                           is not distinct from (select b.total from public.terceros_buscar() b limit 1) then ''igual'' else ''distinto'' end')
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+         'select case when (select b.total from public.terceros_buscar(''  '') b limit 1)
+                           is not distinct from (select b.total from public.terceros_buscar() b limit 1) then ''igual'' else ''distinto'' end');
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+  r := r || E'\n' || case when v = 'encuentra / igual / igual' then 'OK      ' else 'FALLA   ' end || '23.30 terceros_buscar con «900.123.456-8», «.-» y «  » → encuentra el NIT 900123456 / igual que sin término ×2 · ' || v;
+
+  -- 23.27 Corregir el documento de un tercero referido: el DV leído no
+  -- estorba, la copia del documento conserva el anterior y el historial
+  -- lleva lo cambiado
+  insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social)
+  values (v_ta, 'juridica', 'nit', '800000003', 'Prueba RLS veintisiete a');
+  insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres)
+  values (v_tb, 'natural', 'nit', '10203040', 'Prueba RLS veintisiete b');
+  insert into public.prueba_rls_ter_docs (tercero_id) values (v_ta), (v_tb);
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'update public.terceros set numero_documento = ''800000004'', digito_verificacion = %s where id = %L',
+         (select t.digito_verificacion from public.terceros t where t.id = v_ta), v_ta));
+  v := v || case when (select t.digito_verificacion from public.terceros t where t.id = v_ta) = public.terceros_dv('800000004')
+                 then ' DV recalculado' else ' DV viejo' end
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+         'update public.terceros set tipo_documento = ''cc'', digito_verificacion = 3 where id = %L', v_tb));
+  v := v || case when (select t.digito_verificacion from public.terceros t where t.id = v_tb) is null then ' DV nulo' else ' con DV' end
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+         'update public.terceros set tipo_documento = ''nit'', numero_documento = ''10203041'' where id = %L', v_tb));
+  v := v || case when (select count(*) from public.prueba_rls_ter_docs d
+                        where (d.tercero_id = v_ta and d.tercero_numero_documento = '800000003' and d.tercero_tipo_documento = 'nit')
+                           or (d.tercero_id = v_tb and d.tercero_numero_documento = '10203040' and d.tercero_tipo_documento = 'nit' and d.tercero_dv = 3)) = 2
+                 then ' / copias intactas' else ' / copias cambiadas' end
+       || case when exists (select 1 from public.terceros_cambios c where c.tercero_id = v_ta and c.operacion = 'update'
+                             and c.campos @> array['numero_documento', 'digito_verificacion'])
+                    and (select count(*) from public.terceros_cambios c where c.tercero_id = v_tb and c.operacion = 'update'
+                          and 'tipo_documento' = any (c.campos)) = 2
+               then ' / historial con lo cambiado' else ' / historial incompleto' end;
+  r := r || E'\n' || case when v = '1 filas DV recalculado / 1 filas DV nulo / 1 filas / copias intactas / historial con lo cambiado' then 'OK      ' else 'FALLA   ' end || '23.27 tercero referido: número de un NIT con el DV leído; de NIT a CC con el DV leído; tipo y número a la vez → 1 fila con DV recalculado / DV nulo / 1 fila; copias intactas e historial · ' || v;
+
+  -- 23.28 Copia cerrada fuera de borrador: el miembro publica con
+  -- aplicar_transicion; refrescar o cambiar de tercero se niega, otra
+  -- columna cambia y la copia sigue igual
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-pub');
+  insert into public.prueba_rls_ter_docs (id, tercero_id) values (v_d28, v_t1);
+  w := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'select ''transición'' from public.aplicar_transicion(''prueba_rls_ter_docs'', %L, ''borrador'', ''publicado'')', v_d28));
+  v := coalesce((select d.estado from public.prueba_rls_ter_docs d where d.id = v_d28), 'sin fila')
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set tercero_nombre = null where id = %L', v_d28))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set tercero_id = %L where id = %L', v_t4, v_d28))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set nota = ''Prueba'' where id = %L', v_d28));
+  v := v || case when (select d.tercero_id = v_t1 and d.tercero_nombre = 'Prueba RLS uno' and d.tercero_numero_documento = '900123456'
+                       from public.prueba_rls_ter_docs d where d.id = v_d28) then ' copia intacta' else ' copia cambiada' end;
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+  r := r || E'\n' || case when v = 'publicado / 42501 terceros_referencia_cerrada / 42501 terceros_referencia_cerrada / 1 filas copia intacta' then 'OK      ' else 'FALLA   ' end || '23.28 documento publicado: tercero_nombre nulo; otro tercero_id; otra columna → 42501 terceros_referencia_cerrada ×2 / 1 fila con la copia intacta · ' || v || ' (transición: ' || w || ')';
+
+  -- 23.29 Freno de la auditoría (02b y 02d): con el tope de 300 lleno, la
+  -- importación y la exportación siguen dejando su fila
+  if to_regprocedure('public.audit_log_freno()') is null then
+    r := r || E'\nOMITIDO 23.29 freno de la auditoría · falta 02b-auditoria-freno.sql';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-exp');
+    delete from public.api_rate_limits where clave = 'audit:' || v_miembro::text;
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      for i in 1..300 loop
+        insert into public.audit_log (user_id, action) values (v_miembro, 'prueba.freno.terceros');
+      end loop;
+      v := 'lleno';
+    exception when others then v := sqlstate;
+    end;
+    reset role;
+    v := v || ' ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+                       'insert into public.audit_log (user_id, action) values (%L, ''prueba.freno.terceros'')', v_miembro));
+    select count(*) into v_n from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.importar';
+    select count(*) into v_m from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.exportar';
+    v := v || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, 'select ''importó'' from public.terceros_importar(''[]''::jsonb, false)')
+         || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, 'select ''exportó'' from public.terceros_exportar(p_q => ''prueba-rls-sin-resultados'')');
+    v := v || ' / ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.importar') - v_n)
+         || ' ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.exportar') - v_m);
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
+    r := r || E'\n' || case when v = 'lleno 42501 auditoria_limite / importó / exportó / 1 1' then 'OK      ' else 'FALLA   ' end || '23.29 tope de auditoría lleno: la 301, importar y exportar → 42501 auditoria_limite / importó / exportó / una fila de cada una · ' || v;
+  end if;
+
+  -- 23.2 Con app_terceros: lee las cuatro tablas, no crea ni cambia
+  if v_real_edit then
+    r := r || E'\nOMITIDO 23.2  solo lectura · la cuenta miembro ya tiene edit_terceros por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-ver');
+    v_n := 0;
+    foreach v_x in array array['terceros', 'terceros_roles', 'terceros_contactos', 'terceros_cambios'] loop
+      if pg_temp.prueba_rls_ter_como(v_jm, format('select count(*) from public.%I', v_x)) ~ '^[1-9][0-9]*$' then
+        v_n := v_n + 1;
+      end if;
+    end loop;
+    v := 'lee ×' || v_n
+         || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+           'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''1020302'', ''Prueba RLS'')')
+         || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros set telefono = ''3000009'' where id = %L', v_f));
+    r := r || E'\n' || case when v = 'lee ×4 / 42501 / 0 filas' then 'OK      ' else 'FALLA   ' end || '23.2  con app_terceros: lee las cuatro tablas, inserta un tercero y cambia un teléfono → lee ×4 / 42501 / 0 filas · ' || v;
+  end if;
+
+  -- 23.1 Solo miembro (sin roles de prueba), con el módulo activo y filas en
+  -- todo: no lee las cuatro tablas ni crea
+  if v_real_ver then
+    r := r || E'\nOMITIDO 23.1  solo miembro · la cuenta miembro ya ve Terceros por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_ter_rol(v_miembro, null);
+    v_n := 0;
+    foreach v_x in array array['terceros', 'terceros_roles', 'terceros_contactos', 'terceros_cambios'] loop
+      w := pg_temp.prueba_rls_ter_como(v_jm, format('select count(*) from public.%I', v_x));
+      v_n := v_n + case when w ~ '^[0-9]+$' then w::int else 1000 end;
+    end loop;
+    v := v_n || ' filas / ' || pg_temp.prueba_rls_ter_como(v_jm,
+           'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''1020301'', ''Prueba RLS'')');
+    r := r || E'\n' || case when v = '0 filas / 42501' then 'OK      ' else 'FALLA   ' end || '23.1  solo miembro lee las cuatro tablas e inserta un tercero → 0 filas / 42501 · ' || v;
+  end if;
+
+  perform pg_temp.prueba_rls_ter_rol(v_miembro, null);
   perform set_config('request.jwt.claims', '', true);
   perform set_config('rls.res', current_setting('rls.res') || r, true);
 end $$;

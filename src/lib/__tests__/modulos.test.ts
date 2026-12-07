@@ -36,12 +36,12 @@ describe('registro de módulos', () => {
     for (const s of SLUGS) expect(s).toMatch(KEBAB)
   })
 
-  it('trae el núcleo, disponible y sin dependencias; 6 activables y planeados los 9 sin esquema y 6 ERP', () => {
+  it('trae el núcleo, disponible y sin dependencias; 7 activables y planeados los 9 sin esquema y 6 ERP', () => {
     const nucleo = moduloPorSlug(NUCLEO)
     expect(nucleo).toBeDefined()
     expect(nucleo?.estado).toBe('disponible')
     expect(nucleo?.depende).toEqual([])
-    expect(MODULOS.filter((m) => m.estado === 'disponible').map((m) => m.slug)).toEqual(['nucleo', 'ia', 'correo', 'productos', 'crm', 'inventario'])
+    expect(MODULOS.filter((m) => m.estado === 'disponible').map((m) => m.slug)).toEqual(['nucleo', 'ia', 'correo', 'productos', 'crm', 'terceros', 'inventario'])
     expect(MODULOS.filter((m) => m.estado === 'planeado').map((m) => m.slug)).toEqual([...SIN_ESQUEMA, ...ERP.filter((s) => s !== 'inventario')])
   })
 
@@ -78,6 +78,19 @@ describe('registro de módulos', () => {
     expect(validarActivacion(['productos'], 'inventario').ok).toBe(true)
   })
 
+  it('terceros declara sus tres permisos y sus cuatro tablas, se activa sin el CRM y lo necesitan compras, ventas y facturación', () => {
+    const m = moduloPorSlug('terceros')!
+    expect(m).toMatchObject({ nombre: 'Terceros', estado: 'disponible', ruta: '/terceros', sql: '25-terceros.sql' })
+    expect(m.permisos.map((x) => x.clave)).toEqual(['app_terceros', 'edit_terceros', 'exportar_terceros'])
+    expect(m.tablas).toEqual(['terceros', 'terceros_roles', 'terceros_contactos', 'terceros_cambios'])
+    expect(m.depende).toEqual([])
+    expect(m.integra).toEqual(['crm'])
+    expect(validarActivacion([], 'terceros')).toMatchObject({ ok: true, errores: [] })
+    expect(dependientesDe('terceros').sort()).toEqual(['cartera', 'compras', 'facturacion', 'ventas'])
+    for (const s of ['compras', 'ventas', 'facturacion']) expect(moduloPorSlug(s)?.depende, s).not.toContain('crm')
+    expect(moduloPorSlug('ventas')?.integra).toContain('crm')
+  })
+
   it('las dependencias duras de un módulo activable también son activables', () => {
     for (const m of MODULOS.filter((x) => x.estado === 'disponible')) {
       for (const d of dependenciasDe(m.slug)) expect(moduloPorSlug(d)?.estado, `${m.slug} → ${d}`).toBe('disponible')
@@ -87,10 +100,10 @@ describe('registro de módulos', () => {
   // BL-01 (PP-DEC-22): duro solo el modelo que se lee; el resto en integra
   it('una pyme de servicios activa facturación sin inventario ni compras', () => {
     const duras = dependenciasDe('facturacion')
-    expect(duras).toEqual(['productos', 'crm'])
+    expect(duras).toEqual(['productos', 'terceros'])
     for (const d of ['inventario', 'compras', 'ventas']) expect(duras).not.toContain(d)
-    expect(ordenDeActivacion([], 'facturacion')).toEqual(['productos', 'crm', 'facturacion'])
-    expect(ordenDeActivacion(['crm'], 'facturacion')).toEqual(['productos', 'facturacion'])
+    expect(ordenDeActivacion([], 'facturacion')).toEqual(['productos', 'terceros', 'facturacion'])
+    expect(ordenDeActivacion(['terceros'], 'facturacion')).toEqual(['productos', 'facturacion'])
     expect(moduloPorSlug('facturacion')?.integra).toEqual(['ventas', 'compras'])
   })
 
@@ -98,9 +111,9 @@ describe('registro de módulos', () => {
     const duras = Object.fromEntries(ERP.map((s) => [s, moduloPorSlug(s)?.depende]))
     expect(duras).toEqual({
       inventario: ['productos'],
-      compras: ['productos', 'crm'],
-      ventas: ['productos', 'crm'],
-      facturacion: ['productos', 'crm'],
+      compras: ['productos', 'terceros'],
+      ventas: ['productos', 'terceros'],
+      facturacion: ['productos', 'terceros'],
       cartera: ['facturacion'],
       contabilidad: [],
       rrhh: [],
@@ -164,8 +177,8 @@ describe('registro de módulos', () => {
 describe('helpers puros', () => {
   it('dependenciasDe devuelve el cierre transitivo en orden de activación', () => {
     expect(dependenciasDe('cotizador')).toEqual(['productos'])
-    expect(dependenciasDe('ventas')).toEqual(['productos', 'crm'])
-    expect(dependenciasDe('cartera')).toEqual(['productos', 'crm', 'facturacion'])
+    expect(dependenciasDe('ventas')).toEqual(['productos', 'terceros'])
+    expect(dependenciasDe('cartera')).toEqual(['productos', 'terceros', 'facturacion'])
     expect(dependenciasDe(NUCLEO)).toEqual([])
     expect(dependenciasDe('no-existe')).toEqual([])
   })
@@ -182,8 +195,8 @@ describe('helpers puros', () => {
   })
 
   it('validarActivacion rechaza un módulo planeado (ERP o sin esquema) o desconocido', () => {
-    expect(validarActivacion(['productos', 'crm'], 'compras').ok).toBe(false)
-    expect(validarActivacion(['productos', 'crm'], 'compras').errores[0]).toMatch(/planeado/)
+    expect(validarActivacion(['productos', 'terceros'], 'compras').ok).toBe(false)
+    expect(validarActivacion(['productos', 'terceros'], 'compras').errores[0]).toMatch(/planeado/)
     expect(validarActivacion([], 'calendario').errores).toEqual(['módulo planeado, todavía sin fase: calendario'])
     expect(validarActivacion(['productos'], 'cotizador').ok).toBe(false)
     expect(validarActivacion([], 'nada').errores[0]).toMatch(/desconocido/)
@@ -192,8 +205,8 @@ describe('helpers puros', () => {
   })
 
   it('ordenDeActivacion pone las dependencias duras inactivas antes del propio y salta las activas', () => {
-    expect(ordenDeActivacion([], 'cartera')).toEqual(['productos', 'crm', 'facturacion', 'cartera'])
-    expect(ordenDeActivacion(['crm'], 'cartera')).toEqual(['productos', 'facturacion', 'cartera'])
+    expect(ordenDeActivacion([], 'cartera')).toEqual(['productos', 'terceros', 'facturacion', 'cartera'])
+    expect(ordenDeActivacion(['terceros'], 'cartera')).toEqual(['productos', 'facturacion', 'cartera'])
     expect(ordenDeActivacion([], 'crm')).toEqual(['crm'])
     expect(ordenDeActivacion([], 'contabilidad')).toEqual(['contabilidad'])
   })

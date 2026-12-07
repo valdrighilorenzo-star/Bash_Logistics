@@ -499,14 +499,14 @@ describe('supabase/pruebas/rls-simulacion.sql', () => {
     expect(sim.match(/^do \$\$$/gm)?.length).toBe(sim.match(/^end \$\$;$/gm)?.length)
   })
 
-  it('tiene las secciones 0 a 22 y la 0 lee instalador.cuentas_prueba', () => {
-    for (let n = 0; n <= 22; n++) expect(sim).toContain(`-- ============ ${n}) `)
+  it('tiene las secciones 0 a 23 y la 0 lee instalador.cuentas_prueba', () => {
+    for (let n = 0; n <= 23; n++) expect(sim).toContain(`-- ============ ${n}) `)
     expect(bloques.find((b) => b.startsWith('-- ============ 0) '))).toMatch(/from instalador\.cuentas_prueba where rol = 'qa'/)
   })
 
   it('cada sección después de la 0 se niega a correr suelta', () => {
     const secciones = bloques.filter((b) => /^-- ============ [1-9]\d*\) /.test(b))
-    expect(secciones.length).toBe(22)
+    expect(secciones.length).toBe(23)
     for (const s of secciones) expect(s).toMatch(/current_setting\('rls\.txid', true\) is distinct from txid_current\(\)::text then\s+raise exception/)
   })
 
@@ -1098,7 +1098,12 @@ describe('esquema: 21c-crm-exportar (BL-12)', () => {
 
 describe('esquema: 02b-auditoria-freno', () => {
   const sql = archivos.find((x) => x.nombre === '02b-auditoria-freno.sql')!.sql
-  const cuerpo = /function\s+public\.audit_log_freno\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(sql)![1]
+  // La lista vigente es la de la última definición de audit_log_freno() entre
+  // 02b y los archivos del núcleo que la redefinen (02d)
+  const definiciones = archivos
+    .filter((x) => /^02[a-z]-/.test(x.nombre))
+    .flatMap((x) => [...x.sql.matchAll(/create\s+or\s+replace\s+function\s+public\.audit_log_freno\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/gi)].map((m) => m[1]))
+  const cuerpo = definiciones[definiciones.length - 1]
   const exentas = [...cuerpo.matchAll(/when '([\w.]+)' then '(\w+)\\\(([^']*)\\\)'/g)].map((m) => ({ accion: m[1], funcion: m[2], tipos: m[3] }))
 
   it('02b y 02c van justo después de 02-auditoria.sql', () => {
@@ -1114,17 +1119,22 @@ describe('esquema: 02b-auditoria-freno', () => {
   })
 
   it('la exención pide la acción y la función en la pila, no la acción sola', () => {
-    expect(exentas.map((e) => e.accion)).toEqual(['estados.transicion', 'crm.exportar', 'productos.importar'])
+    expect(exentas.map((e) => e.accion)).toEqual(['estados.transicion', 'crm.exportar', 'productos.importar', 'terceros.importar', 'terceros.exportar'])
     expect(cuerpo).toMatch(/get diagnostics v_pila = pg_context;/)
     expect(cuerpo.match(/return new;/g)?.length).toBe(3)
     expect(cuerpo).toMatch(/if v_pila ~ \([^\n]*\|\| v_firma \|\| ' '\) then\s+return new;/)
   })
 
-  it('con una homónima fuera de public no hay exención, y verificar.sql vigila las mismas funciones', () => {
+  it('con una homónima fuera de public no hay exención, y verificar.sql vigila las funciones de la lista vigente', () => {
     expect(cuerpo).toMatch(/p\.proname = v_nombre and p\.pronamespace <> 'public'::pg_catalog\.regnamespace\) then\s+v_motivo :=[\s\S]*?\belsif v_pila ~/)
     const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
-    const vigiladas = /p\.proname in \(('aplicar_transicion'[^)]*)\)/.exec(verificar)![1]
-    expect(vigiladas.match(/\w+/g)).toEqual(exentas.map((e) => e.funcion))
+    // La 28 saca la lista del cuerpo vigente: sin lista fija que se desalinee
+    const h28 = /homonimas_28 as \(([\s\S]*?)\n\),/.exec(verificar)![1]
+    expect(h28).toContain("regexp_matches(f.prosrc, 'then ''([a-z_]+)\\\\\\(', 'g')")
+    expect(h28).toContain("f.oid = to_regprocedure('public.audit_log_freno()')")
+    expect(h28).not.toMatch(/'aplicar_transicion'/)
+    // La misma expresión saca las cinco funciones del cuerpo vigente
+    expect([...cuerpo.matchAll(/then '([a-z_]+)\\\(/g)].map((m) => m[1])).toEqual(exentas.map((e) => e.funcion))
   })
 
   // Una función nueva que escriba la auditoría con la sesión, o una firma que
@@ -1335,6 +1345,177 @@ describe('esquema: 24-inventario', () => {
     expect(s22).toMatch(/create function pg_temp\.prueba_rls_inv_como[\s\S]*?set local role authenticated;/)
     expect(s22).toContain('generate_series(1, 500)')
     expect(s22).toMatch(/v_ms < 4000/)
+  })
+})
+
+describe('esquema: 02d-auditoria-exentas', () => {
+  const de = (nombre: string) => archivos.find((x) => x.nombre === nombre)!.sql
+  const cuerpoDe = (sql: string) => /function\s+public\.audit_log_freno\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(sql)![1]
+  const sql = de('02d-auditoria-exentas.sql')
+
+  it('va después de 02c, exige 02b y redefine solo audit_log_freno', () => {
+    const nombres = archivos.map((x) => x.nombre)
+    expect(nombres.indexOf('02d-auditoria-exentas.sql')).toBe(nombres.indexOf('02c-seguridad-resumen.sql') + 1)
+    const bloque0 = sql.slice(0, sql.indexOf('end $$;'))
+    expect(bloque0).toContain("raise exception '02d-auditoria-exentas detenido: falta 02b-auditoria-freno.sql'")
+    expect(funciones(sql).map((f) => f.nombre)).toEqual(['audit_log_freno'])
+  })
+
+  it('el cuerpo es el de 02b idéntico salvo las dos acciones de Terceros', () => {
+    const sinTerceros = cuerpoDe(sql)
+      .split('\n')
+      .filter((l) => !/^\s+when 'terceros\.(importar|exportar)' then /.test(l))
+      .join('\n')
+    expect(sinTerceros).toBe(cuerpoDe(de('02b-auditoria-freno.sql')))
+    expect(cuerpoDe(sql)).toContain("when 'terceros.importar' then 'terceros_importar\\(jsonb,boolean\\)'")
+    expect(cuerpoDe(sql)).toContain("when 'terceros.exportar' then 'terceros_exportar\\(text,text,text,boolean\\)'")
+  })
+
+  it('su verificación comprueba las cinco acciones con su firma', () => {
+    const verif = sql.slice(sql.lastIndexOf('do $$'))
+    for (const accion of ['estados.transicion', 'crm.exportar', 'productos.importar', 'terceros.importar', 'terceros.exportar']) {
+      expect(verif, accion).toContain(`('${accion}', '`)
+    }
+  })
+})
+
+describe('esquema: 25-terceros', () => {
+  const sql = archivos.find((x) => x.nombre === '25-terceros.sql')!.sql
+  const cuerpo = (nombre: string) => new RegExp(`function\\s+public\\.${nombre}\\([^)]*\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$`, 'i').exec(sql)![1]
+  const sentencias = sql.split(';').map((s) => s.trim())
+  const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+  const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
+  const s23 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 23) '))!
+
+  // Tablas de un create table que declaran una columna tercero_id y si el
+  // mismo archivo les aplica terceros_aplicar_referencia
+  const referenciasSinContrato = (texto: string) =>
+    [...texto.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(\w+)\s*\(([\s\S]*?)\);/gi)]
+      .filter((m) => /(?:^|[(,\s])tercero_id\s/i.test(m[2]))
+      .map((m) => m[1])
+      .filter((t) => !new RegExp(`terceros_aplicar_referencia\\(\\s*'public\\.${t}'`, 'i').test(texto))
+
+  it('cada tabla del registro terceros se crea en el archivo y lleva aplicar_politica_modulo', async () => {
+    const { tablasDe, moduloPorSlug } = await import('../modulos')
+    const lista = tablasDe('terceros')
+    expect(lista.length).toBe(4)
+    expect(moduloPorSlug('terceros')!.sql).toBe('25-terceros.sql')
+    expect(tablas(sql).sort()).toEqual([...lista].sort())
+    for (const t of lista) {
+      expect(sql, t).toMatch(new RegExp(`select\\s+public\\.aplicar_politica_modulo\\('public\\.${t}',\\s*array\\['terceros'\\]\\);`, 'i'))
+    }
+    expect(sql.search(/select\s+public\.aplicar_exigir_mfa\(\);/i)).toBeLessThan(sql.lastIndexOf('do $$'))
+  })
+
+  it('no nombra nada del CRM y exige 02d, 09c y 00b en su bloque 0', () => {
+    expect(sql).not.toMatch(/\bcrm_/i)
+    const bloque0 = sql.slice(0, sql.indexOf('end $$;'))
+    for (const archivo of ['02d-auditoria-exentas.sql', '09c-estados.sql', '00b-contrato-tabla.sql', '04-instalacion-modulos.sql']) {
+      expect(bloque0, archivo).toContain(`falta ${archivo}`)
+    }
+  })
+
+  it('la única security definer es terceros_registrar_cambio; las de solo el dueño y las de trigger, cerradas también a la service role', () => {
+    expect(funciones(sql).filter((f) => f.definer).map((f) => f.nombre)).toEqual(['terceros_registrar_cambio'])
+    expect(sql).toMatch(/revoke execute on function public\.terceros_aplicar_referencia\(regclass, text, boolean\) from public, anon, authenticated, service_role;/)
+    expect(sql).toMatch(/revoke execute on function public\.terceros_rol_asegurar\(uuid, text\) from public, anon, authenticated, service_role;/)
+    expect(sql).not.toMatch(/grant\s+execute\s+on\s+function\s+public\.terceros_(aplicar_referencia|rol_asegurar)/i)
+    for (const f of funciones(sql).filter((x) => x.esTrigger)) {
+      expect(revocaA(sql, f.nombre, 'public,\\s*anon,\\s*authenticated,\\s*service_role'), f.nombre).toBe(true)
+    }
+    expect(sql).toMatch(/grant execute on function public\.terceros_dv\(text\) to authenticated, service_role;/)
+    expect(sql).toMatch(/grant execute on function public\.terceros_normalizar_numero\(text, text\) to authenticated, service_role;/)
+    expect(sql).toMatch(/function public\.terceros_dv\(p_numero text\)\s+returns smallint language plpgsql immutable/)
+    expect(sql).toMatch(/function public\.terceros_normalizar_numero\(p_tipo text, p_texto text\)\s+returns text language sql immutable/)
+  })
+
+  it('terceros_puede_leer, en su última definición entre 25 y sus correcciones, nombra los módulos que dependen directamente de Terceros', async () => {
+    const { MODULOS } = await import('../modulos')
+    const definiciones = archivos
+      .filter((x) => /^25[a-z]?-/.test(x.nombre))
+      .flatMap((x) => [...x.sql.matchAll(/create\s+or\s+replace\s+function\s+public\.terceros_puede_leer\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/gi)].map((m) => m[1]))
+    const ultima = definiciones[definiciones.length - 1]
+    expect(ultima).toMatch(/where public\.puede_ver_app\(s\)/)
+    const lista = [.../array\[([^\]]*)\]/.exec(ultima)![1].matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1])
+    expect(lista[0]).toBe('terceros')
+    expect(lista.slice(1).sort()).toEqual(MODULOS.filter((m) => m.depende.includes('terceros')).map((m) => m.slug).sort())
+    expect(lista).not.toContain('cartera')
+  })
+
+  it('ningún archivo de esquema crea una tabla con tercero_id sin terceros_aplicar_referencia', () => {
+    expect(referenciasSinContrato('create table if not exists public.x_docs (id uuid, tercero_id uuid not null);')).toEqual(['x_docs'])
+    expect(referenciasSinContrato("create table if not exists public.x_docs (id uuid);\nselect public.terceros_aplicar_referencia('public.x_docs', 'compras');")).toEqual([])
+    expect(referenciasSinContrato("create table if not exists public.x_docs (id uuid,\n  tercero_id uuid);\nselect public.terceros_aplicar_referencia('public.x_docs', 'compras', false);")).toEqual([])
+    for (const x of archivos) {
+      // Roles y contactos son parte del tercero, no referencias desde un
+      // documento; el historial guarda el id sin llave para sobrevivir al borrado
+      expect(referenciasSinContrato(x.sql).filter((t) => !['terceros_roles', 'terceros_contactos', 'terceros_cambios'].includes(t)), x.nombre).toEqual([])
+    }
+  })
+
+  it('la importación toma el bloqueo asesor por documento, en orden, antes de su bucle de filas', () => {
+    const c = cuerpo('terceros_importar')
+    const bloqueo = c.indexOf("perform pg_advisory_xact_lock(hashtext('terceros.documento'), hashtext(k.tipo || ':' || k.num));")
+    expect(bloqueo).toBeGreaterThan(-1)
+    expect(c.lastIndexOf('order by d.tipo, d.num', bloqueo)).toBeGreaterThan(-1)
+    expect(bloqueo).toBeLessThan(c.indexOf('for e in select'))
+    expect(c).toContain("has_perm('edit_terceros') and public.terceros_puede_leer()")
+    expect(c).toContain("'pista', 'terceros_dv_pegado'")
+    expect(c).toContain("'pista', 'terceros_mismo_numero'")
+    expect(c).toMatch(/v_num ~ '\^\[89\]\[0-9\]\{9\}\$'\s+and public\.terceros_dv\(left\(v_num, 9\)\) = right\(v_num, 1\)::smallint/)
+    expect(c).toContain("raise exception 'terceros: simulacro' using errcode = 'PPSIM'")
+  })
+
+  it('terceros_aplicar_referencia valida los nombres derivados antes de cualquier alter y no cambia de modo', () => {
+    const c = cuerpo('terceros_aplicar_referencia')
+    const largo = c.indexOf('octet_length(v_llave) > 63 or octet_length(v_indice) > 63 or octet_length(v_check) > 63')
+    expect(largo).toBeGreaterThan(-1)
+    expect(largo).toBeLessThan(c.indexOf('alter table'))
+    expect(c.indexOf("hint = 'terceros_referencia_modo'")).toBeLessThan(c.indexOf('alter table'))
+    expect(c).toContain('references public.terceros (id) on delete restrict')
+    expect(c).toMatch(/p_obligatoria boolean default true|v_obligatoria boolean := coalesce\(p_obligatoria, true\)/)
+  })
+
+  it('la copia de la referencia se cierra fuera de borrador y rechaza un tercero archivado', () => {
+    const c = cuerpo('terceros_referencia_preparar')
+    expect(c).toContain("hint = 'terceros_referencia_cerrada'")
+    expect(c).toContain("hint = 'terceros_archivado'")
+    expect(c).toContain("s.categoria = 'borrador'")
+    expect('terceros_referencia_preparar' < 'zy_estados_guardia').toBe(true)
+  })
+
+  it('el DV se comprueba con un check y el trigger anula el DV leído al cambiar tipo o número', () => {
+    expect(sql).toContain("check (tipo_documento <> 'nit' or digito_verificacion is not distinct from public.terceros_dv(numero_documento))")
+    expect(sql).toContain('create unique index if not exists terceros_documento_unico on public.terceros (tipo_documento, numero_documento);')
+    const c = cuerpo('terceros_preparar')
+    expect(c.indexOf('new.digito_verificacion := null;')).toBeLessThan(c.indexOf('public.terceros_normalizar_numero('))
+    expect(c).toContain("hint = 'terceros_dv'")
+    // Generadas con || y coalesce: concat_ws no es inmutable
+    expect(sql).not.toMatch(/concat_ws/i)
+  })
+
+  it('ningún grant ni política para anon, ninguna abre con true y el historial solo se lee, con el vínculo filtrado por el CRM', () => {
+    for (const s of sentencias.filter((x) => /^(grant|create\s+policy)\b/i.test(x))) expect(s).not.toMatch(/\banon\b/i)
+    expect(sql).not.toMatch(/using\s*\(\s*true\s*\)/i)
+    expect(sql).not.toMatch(/with\s+check\s*\(\s*true\s*\)/i)
+    expect(sql).not.toMatch(/grant\s+[^;]*(?:insert|update|delete|all)[^;]*on\s+table\s+public\.terceros_cambios/i)
+    expect(sql).toMatch(/create policy terceros_cambios_select on public\.terceros_cambios\s+for select to authenticated\s+using \(\(select public\.puede_ver_app\('terceros'\)\) and \(entidad <> 'vinculo' or \(select public\.puede_ver_app\('crm'\)\)\)\);/)
+    expect(sql).toMatch(/create policy terceros_delete on public\.terceros\s+for delete to authenticated using \(\(select public\.is_admin\(\)\)\);/)
+  })
+
+  it('verificar.sql trae las 43 a 48 de Terceros, OMITIDO si no está instalado, y la 28 sin lista fija', () => {
+    for (let n = 43; n <= 48; n++) expect(verificar, String(n)).toMatch(new RegExp(`select ${n},\\s+'terceros: `))
+    expect(verificar.match(/'Terceros no está instalado \(25-terceros\.sql\)'/g)?.length).toBe(6)
+    expect(verificar).toMatch(/to_regclass\('public\.terceros'\) is not null as existe/)
+  })
+
+  it('la sección 23 de rls-simulacion sale OMITIDO sin 25-terceros.sql y trae los casos del diseño', () => {
+    expect(s23).toContain('OMITIDO 23    terceros · falta 25-terceros.sql')
+    for (let n = 1; n <= 30; n++) expect(s23, `23.${n}`).toContain(`'23.${n}${n < 10 ? '  ' : ' '}`)
+    expect(s23).toContain("perform public.terceros_aplicar_referencia('public.prueba_rls_ter_docs', 'compras');")
+    expect(s23).toContain("perform public.terceros_aplicar_referencia('public.prueba_rls_ter_opc', 'compras', false);")
+    expect(s23).toContain('from generate_series(1, 500) g), true) x')
+    expect(s23).toMatch(/v_ms < 6000/)
   })
 })
 

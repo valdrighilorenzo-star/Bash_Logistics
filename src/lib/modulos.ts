@@ -276,6 +276,32 @@ export const MODULOS: readonly Modulo[] = [
     limites: {},
   },
   {
+    // Terceros (fase 0.7, docs/modulos/terceros.md): personas naturales y
+    // jurídicas con las que se compra, vende o se relaciona la empresa, con
+    // roles de cliente y proveedor. Esquema en 25-terceros.sql; no depende del
+    // CRM (el vínculo con una cuenta llega con 25b, después de Compras). Lo
+    // leen también los módulos que dependen de él (terceros_puede_leer). Sin
+    // icono propio en el shell: usa el del CRM.
+    slug: 'terceros',
+    nombre: 'Terceros',
+    icono: 'crm',
+    ruta: '/terceros',
+    estado: 'disponible',
+    permisos: [
+      { clave: 'app_terceros', etiqueta: 'Ver Terceros' },
+      { clave: 'edit_terceros', etiqueta: 'Editar terceros' },
+      { clave: 'exportar_terceros', etiqueta: 'Exportar terceros' },
+    ],
+    widgets: [],
+    acciones: [],
+    tablas: ['terceros', 'terceros_roles', 'terceros_contactos', 'terceros_cambios'],
+    sql: '25-terceros.sql',
+    depende: [],
+    integra: ['crm'],
+    conectores: [],
+    limites: {},
+  },
+  {
     slug: 'cotizador',
     nombre: 'Cotizador',
     icono: 'cotizador',
@@ -360,8 +386,8 @@ export const MODULOS: readonly Modulo[] = [
     limites: {},
   },
   // Módulos ERP previstos (fases 0.7 a 0.11), solo en el producto. Duro solo
-  // el modelo que se lee: el catálogo (productos) y los terceros (crm, hoy el
-  // único lugar de clientes y proveedores); lo demás es blando (PP-DEC-22).
+  // el modelo que se lee: el catálogo (productos) y los terceros (el módulo
+  // terceros, D-3 opción c); lo demás es blando (PP-DEC-22).
   // Una pyme de servicios activa facturación sin inventario ni compras.
   {
     // Existencias (fase 0.7, docs/modulos/inventario.md). El slug «inventario»
@@ -391,9 +417,9 @@ export const MODULOS: readonly Modulo[] = [
     conectores: [],
     limites: {},
   },
-  planeado('compras', 'Compras', ['productos', 'crm'], ['inventario']),
-  planeado('ventas', 'Ventas', ['productos', 'crm'], ['cotizador', 'inventario']),
-  planeado('facturacion', 'Facturación', ['productos', 'crm'], ['ventas', 'compras'], ['facturacion']),
+  planeado('compras', 'Compras', ['productos', 'terceros'], ['inventario']),
+  planeado('ventas', 'Ventas', ['productos', 'terceros'], ['cotizador', 'inventario', 'crm']),
+  planeado('facturacion', 'Facturación', ['productos', 'terceros'], ['ventas', 'compras'], ['facturacion']),
   planeado('cartera', 'Cartera', ['facturacion']),
   planeado('contabilidad', 'Contabilidad', [], ['facturacion', 'cartera', 'inventario']),
   planeado('rrhh', 'Recursos humanos', []),

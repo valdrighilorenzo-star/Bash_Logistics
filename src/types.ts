@@ -91,6 +91,16 @@ export const PERMISSIONS = [
     description: 'Registrar y corregir la historia de salud de una persona con consentimiento vigente, con segundo factor activo',
   },
   {
+    key: 'edit_terceros',
+    label: 'Editar terceros',
+    description: 'Crear, editar, archivar, restaurar e importar terceros, con sus roles y contactos (ver exige Ver Terceros)',
+  },
+  {
+    key: 'exportar_terceros',
+    label: 'Exportar terceros',
+    description: 'Descargar en CSV la lista de terceros con sus roles; cada exportación queda en la auditoría',
+  },
+  {
     key: 'edit_projects',
     label: 'Editar proyectos',
     description: 'Crear y editar proyectos del tablero Proyectos; ver es libre',

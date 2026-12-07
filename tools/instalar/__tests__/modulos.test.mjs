@@ -100,13 +100,13 @@ describe('modulos.mjs: activar', () => {
   it('con dependencias duras inactivas sale con 1 e informa el orden de activación, marcando los planeados', async () => {
     const r = await correr(['--activar', 'facturacion'])
     expect(r.codigo).toBe(1)
-    expect(r.errores).toContain('AVISO orden de activación: productos, crm, facturacion (planeado)')
+    expect(r.errores).toContain('AVISO orden de activación: productos, terceros, facturacion (planeado)')
     expect(r.escritas(INSERT_MODULO)).toEqual([])
     expect(r.escritas(ACTIVAR_MODULO)).toEqual([])
     // Las activas no figuran; inventario y compras (blandas) nunca
-    const conCrm = await correr(['--activar', 'facturacion'], { filas: [fila('nucleo'), fila('crm')] })
-    expect(conCrm.errores).toContain('AVISO orden de activación: productos, facturacion (planeado)')
-    expect(conCrm.texto).not.toMatch(/inventario|compras/)
+    const conTerceros = await correr(['--activar', 'facturacion'], { filas: [fila('nucleo'), fila('terceros')] })
+    expect(conTerceros.errores).toContain('AVISO orden de activación: productos, facturacion (planeado)')
+    expect(conTerceros.texto).not.toMatch(/inventario|compras/)
     // Sin dependencias que falten no hay orden que informar
     const sinDeps = await correr(['--activar', 'contabilidad'])
     expect(sinDeps.codigo).toBe(1)
@@ -115,7 +115,7 @@ describe('modulos.mjs: activar', () => {
 
   it('un módulo desconocido, planeado o sin esquema todavía no se activa', async () => {
     expect((await correr(['--activar', 'nada'])).codigo).toBe(1)
-    const r = await correr(['--activar', 'compras'], { filas: [fila('nucleo'), fila('productos'), fila('crm')] })
+    const r = await correr(['--activar', 'compras'], { filas: [fila('nucleo'), fila('productos'), fila('terceros')] })
     expect(r.codigo).toBe(1)
     expect(r.errores.join('\n')).toMatch(/planeado/)
     // Aunque su archivo apareciera en la carpeta: manda el registro (PP-DEC-21)

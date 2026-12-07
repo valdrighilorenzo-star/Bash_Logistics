@@ -37,6 +37,7 @@ const EXENTAS: Record<string, string> = {
   inventario_movimientos_valor: 'libro de solo inserción: solo lo escribe inventario_aplicar, con autor_id y created_at propios',
   inventario_saldos: 'estado derivado del libro: solo lo escribe inventario_aplicar',
   inventario_costos: 'estado derivado del libro: solo lo escribe inventario_aplicar',
+  terceros_cambios: 'historial con supresión: solo lo escribe terceros_registrar_cambio, con autor_id y created_at propios',
 }
 
 // Columnas del contrato que una tabla omite (contrato_aplicar(tabla, sin))
@@ -62,6 +63,12 @@ const PARCIALES: Record<string, Record<string, string>> = {
   },
   inventario_niveles: {
     archivado_en: 'un nivel se quita, no se archiva: solo marca la lista de saldos',
+  },
+  terceros_roles: {
+    archivado_en: 'un rol se quita, no se archiva: el siguiente documento publicado lo vuelve a poner',
+  },
+  terceros_contactos: {
+    archivado_en: 'un contacto se borra para que sus datos salgan de verdad (Ley 1581), no se archiva',
   },
 }
 
@@ -239,6 +246,13 @@ describe('contrato base de tabla (PP-DEC-23)', () => {
 // Moneda como par (PP-DEC-24): un importe es <col> public.importe con
 // <col>_moneda public.codigo_moneda y el check de pareja. Un numeric con
 // nombre de dinero tiene que ser un importe.
+// Códigos de moneda que no son la moneda de un importe, con el motivo
+// (el fallo exacto de revisarImportes que se admite)
+const MONEDAS_SUELTAS: Record<string, string> = {
+  'terceros_roles.moneda: código de moneda sin su importe':
+    'moneda en que factura o se le factura al tercero; informativa con una moneda por instalación (PP-DEC-24), no es un importe',
+}
+
 const NOMBRE_DINERO = /^(importe|monto|precio|valor|total|subtotal|saldo|costo|impuesto|descuento|pago|abono|tarifa)(_|$)/
 
 type Columna = { tabla: string; nombre: string; tipo: string }
@@ -355,7 +369,15 @@ describe('moneda como par (PP-DEC-24)', () => {
   })
 
   it.each(archivos.map((a) => [a.nombre, a] as const))('%s cumple la convención de importes', (_n, a) => {
-    expect(revisarImportes(a.sql)).toEqual([])
+    expect(revisarImportes(a.sql).filter((f) => !MONEDAS_SUELTAS[f])).toEqual([])
+  })
+
+  it('las monedas sueltas admitidas existen y llevan motivo', () => {
+    const todos = archivos.flatMap((a) => revisarImportes(a.sql))
+    for (const [f, motivo] of Object.entries(MONEDAS_SUELTAS)) {
+      expect(todos, f).toContain(f)
+      expect(motivo.length, f).toBeGreaterThan(20)
+    }
   })
 })
 

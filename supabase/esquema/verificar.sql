@@ -5,12 +5,12 @@
 -- instalación. Las comprobaciones que leen las filas de modulos_instalacion
 -- contra el registro src/lib/modulos.ts (slugs, límites, dependencias) las
 -- hace aplicar.mjs después de esta consulta (comprobarModulos, números 9 a
--- 11; las de aquí siguen con la 12 a la 42), porque una consulta suelta no
+-- 11; las de aquí siguen con la 12 a la 48), porque una consulta suelta no
 -- puede nombrar una tabla que quizá no existe todavía. Las de Productos (19
 -- a 26) salen OMITIDO si el módulo no está instalado y leen sus datos con
 -- query_to_xml y consultas fijas, como la 18; la 29 (fecha de bloqueo), si
--- falta 09d-bloqueo.sql, y las de Existencias (30 a 42), si el módulo no
--- está instalado, con el mismo método.
+-- falta 09d-bloqueo.sql, y las de Existencias (30 a 42) y Terceros (43 a
+-- 48), si el módulo no está instalado, con el mismo método.
 with
 tablas as (
   select c.oid, c.relname, c.relrowsecurity
@@ -423,13 +423,17 @@ resumen_27 as (
                        where not (k.clave = ''buckets_publicos'' and x.valor in (''avatares'', ''marca''))',
                      false, false, '')) end) as x(t)
 ),
--- 28: una homónima fuera de public de las tres funciones exentas del freno de
--- la auditoría (02b-auditoria-freno.sql) les quita la exención
+-- 28: una homónima fuera de public de una función exenta del freno de la
+-- auditoría le quita la exención. La lista se saca del cuerpo vigente de
+-- audit_log_freno() (02b-auditoria-freno.sql o la que la redefina, como
+-- 02d-auditoria-exentas.sql): cada «then '<función>\(»
 homonimas_28 as (
   select n.nspname || '.' || p.proname as motivo
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname <> 'public'
-    and p.proname in ('aplicar_transicion', 'crm_exportar', 'productos_importar')
+    and p.proname in (select m[1]
+                        from pg_proc f, regexp_matches(f.prosrc, 'then ''([a-z_]+)\\\(', 'g') as m
+                       where f.oid = to_regprocedure('public.audit_log_freno()'))
 ),
 -- 29: fecha de bloqueo (09d-bloqueo.sql): historial que la API solo lee e
 -- inserta por columna (authenticated), con RLS y exigir_mfa, su sello y sus
@@ -740,6 +744,185 @@ inventario_40 as (
   select 'inventario_linea_validar no lee el documento for share'
   where not exists (select 1 from pg_proc p
                     where p.oid = to_regprocedure('public.inventario_linea_validar()') and position('for share' in p.prosrc) > 0)
+),
+-- Terceros (25-terceros.sql): solo si está instalado. Los datos se leen con
+-- query_to_xml y consultas fijas, como los de Existencias; solo salen
+-- números y oid, que query_to_xml no escapa
+hay_terceros as (
+  select to_regclass('public.terceros') is not null as existe
+),
+terceros_datos as (
+  select
+    case when not (select existe from hay_terceros) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n from public.terceros t
+             where t.tipo_documento = ''nit'' and t.digito_verificacion is distinct from public.terceros_dv(t.numero_documento)',
+           false, false, '')))[1]::text::int end as dv_malos,
+    case when not (select existe from hay_terceros) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n
+              from (select t.numero_documento from public.terceros t
+                     group by t.numero_documento having count(distinct t.tipo_documento) > 1) x',
+           false, false, '')))[1]::text::int end as mismo_numero,
+    case when to_regclass('public.estados_entidades') is null then '{}'::text[]
+         else array(select x::text from unnest(xpath('/table/row/t/text()', query_to_xml(
+           'select e.tabla::oid::text as t from public.estados_entidades e', false, false, ''))) as x) end as con_estados
+),
+-- 43: la única definer terceros_% es terceros_registrar_cambio; las de la
+-- API existen, invoker con search_path; las dos de identificación
+-- inmutables; ninguna con PUBLIC en su proacl ni ejecutable por anon; cada
+-- una ejecutable exactamente por quien debe (docs/modulos/terceros.md, 4.1);
+-- audit_log_freno exime a la importación y la exportación
+terceros_api as (
+  select x.firma from unnest(array['public.terceros_buscar(text,text,text,text,boolean,integer,integer)',
+                                   'public.terceros_importar(jsonb,boolean)', 'public.terceros_exportar(text,text,text,boolean)',
+                                   'public.terceros_puede_leer()', 'public.terceros_dv(text)',
+                                   'public.terceros_normalizar_numero(text,text)']) as x(firma)
+),
+terceros_43 as (
+  select 'security definer terceros_%: ' || coalesce(d.lista, 'ninguna') as motivo
+  from (select string_agg(p.proname, ', ' order by p.proname) as lista
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname like 'terceros\_%' and p.prosecdef) d
+  where d.lista is distinct from 'terceros_registrar_cambio'
+  union all
+  select a.firma || ' falta' from terceros_api a where to_regprocedure(a.firma) is null
+  union all
+  select p.oid::regprocedure::text || ' sin search_path'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'terceros\_%'
+    and not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%')
+  union all
+  select x.firma || ' no es immutable'
+  from unnest(array['public.terceros_dv(text)', 'public.terceros_normalizar_numero(text,text)']) as x(firma)
+  join pg_proc p on p.oid = to_regprocedure(x.firma)
+  where p.provolatile <> 'i'
+  union all
+  select 'terceros_importar no nombra has_perm(''edit_terceros'')'
+  from pg_proc p
+  where p.oid = to_regprocedure('public.terceros_importar(jsonb,boolean)') and position('has_perm(''edit_terceros'')' in p.prosrc) = 0
+  union all
+  select p.oid::regprocedure::text || ' ejecutable por PUBLIC'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'terceros\_%'
+    and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                where x.grantee = 0 and x.privilege_type = 'EXECUTE')
+  union all
+  select p.oid::regprocedure::text || ' ejecutable por anon'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'terceros\_%'
+    and (select hay_anon from roles) and has_function_privilege('anon', p.oid, 'execute')
+  union all
+  select a.firma || ' no la ejecuta authenticated'
+  from terceros_api a
+  where to_regprocedure(a.firma) is not null and not has_function_privilege('authenticated', to_regprocedure(a.firma), 'execute')
+  union all
+  select x.firma || ' no la ejecuta service_role'
+  from unnest(array['public.terceros_dv(text)', 'public.terceros_normalizar_numero(text,text)']) as x(firma)
+  where to_regprocedure(x.firma) is not null and not has_function_privilege('service_role', to_regprocedure(x.firma), 'execute')
+  union all
+  select x.firma || ' ejecutable por ' || r.rol
+  from unnest(array['public.terceros_aplicar_referencia(regclass,text,boolean)', 'public.terceros_rol_asegurar(uuid,text)',
+                    'public.terceros_puente_crm()', 'public.terceros_preparar()', 'public.terceros_contacto_preparar()',
+                    'public.terceros_registrar_cambio()', 'public.terceros_referencia_preparar()',
+                    'public.terceros_vinculo_validar()']) as x(firma)
+  cross join unnest(array['authenticated', 'service_role']) as r(rol)
+  where to_regprocedure(x.firma) is not null and has_function_privilege(r.rol, to_regprocedure(x.firma), 'execute')
+  union all
+  select 'audit_log_freno no exime ' || x.f
+  from unnest(array['terceros_importar\(jsonb,boolean\)', 'terceros_exportar\(text,text,text,boolean\)']) as x(f)
+  where position(x.f in coalesce((select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.audit_log_freno()')), '')) = 0
+),
+-- 44: historial que la API solo lee (los privilegios de escritura se
+-- reconocen por no ser de lectura, como en la 29), su lectura de las filas
+-- del vínculo exige ver el CRM, y sus triggers y el de la auditoría
+terceros_44 as (
+  select g.table_name || ': ' || lower(g.privilege_type) || ' para ' || g.grantee as motivo
+  from (select t.table_name, t.privilege_type, t.grantee from information_schema.role_table_grants t
+         where t.table_schema = 'public' and t.table_name = 'terceros_cambios'
+        union
+        select k.table_name, k.privilege_type, k.grantee from information_schema.column_privileges k
+         where k.table_schema = 'public' and k.table_name = 'terceros_cambios') g
+  where g.grantee in ('anon', 'authenticated') and g.privilege_type not in ('SELECT', 'REFERENCES', 'TRIGGER')
+  union all
+  select 'la lectura de terceros_cambios no exige puede_ver_app(''crm'') en las filas del vínculo'
+  where not exists (select 1 from pg_policies p
+                    where p.schemaname = 'public' and p.tablename = 'terceros_cambios' and p.permissive = 'PERMISSIVE'
+                      and p.cmd = 'SELECT' and position('puede_ver_app(''crm''' in p.qual) > 0)
+  union all
+  select 'falta o está desactivado terceros_registrar_cambio en ' || t.tabla
+  from unnest(array['terceros', 'terceros_roles', 'terceros_contactos', 'terceros_cuentas_crm']) as t(tabla)
+  where (t.tabla <> 'terceros_cuentas_crm' or to_regclass('public.terceros_cuentas_crm') is not null)
+    and not exists (select 1 from pg_trigger g
+                    where g.tgrelid = to_regclass('public.' || t.tabla) and g.tgname = 'terceros_registrar_cambio'
+                      and not g.tgisinternal and g.tgenabled <> 'D')
+  union all
+  select 'falta auditar_cambio en terceros'
+  where not exists (select 1 from pg_trigger g
+                    where g.tgrelid = to_regclass('public.terceros') and g.tgname = 'auditar_cambio' and g.tgenabled <> 'D')
+),
+-- 45: documento único por tipo y número sin condición, los cuatro checks de
+-- la identificación y ningún NIT con un DV que no cuadra
+terceros_45 as (
+  select 'falta el índice único terceros_documento_unico o tiene condición' as motivo
+  where not exists (select 1 from pg_index i
+                    where i.indexrelid = to_regclass('public.terceros_documento_unico') and i.indisunique
+                      and i.indpred is null and i.indnkeyatts = 2)
+  union all
+  select 'falta ' || x.k
+  from unnest(array['terceros_dv_check', 'terceros_numero_check', 'terceros_tipo_naturaleza_check', 'terceros_nombre_check']) as x(k)
+  where not exists (select 1 from pg_constraint k
+                    where k.conrelid = to_regclass('public.terceros') and k.conname = x.k and k.contype = 'c' and k.convalidated)
+  union all
+  select (select dv_malos from terceros_datos)::text || ' NIT con un DV que no es terceros_dv(numero_documento)'
+  where coalesce((select dv_malos from terceros_datos), 0) > 0
+),
+-- 46: exportación con su permiso, la auditoría y el tope, invoker y un solo jsonb
+terceros_46 as (
+  select 'terceros_exportar falta, es security definer, no tiene search_path o no devuelve un solo jsonb' as motivo
+  where not exists (select 1 from pg_proc p
+                    where p.oid = to_regprocedure('public.terceros_exportar(text,text,text,boolean)')
+                      and not p.prosecdef and not p.proretset and p.prorettype = 'jsonb'::regtype
+                      and exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'))
+  union all
+  select 'terceros_exportar no nombra ' || g.guarda
+  from unnest(array['has_perm(''exportar_terceros'')', 'audit_log', '10000']) as g(guarda)
+  join pg_proc p on p.oid = to_regprocedure('public.terceros_exportar(text,text,text,boolean)')
+  where position(g.guarda in p.prosrc) = 0
+),
+-- 47: toda tabla con llave hacia terceros(id), salvo roles, contactos y el
+-- vínculo con el CRM, con terceros_referencia_preparar activo, índice sobre
+-- tercero_id, la llave en restrict, las cuatro copias y, si el tercero es
+-- opcional, el check de copias. Las que no están en estados_entidades van
+-- en AVISO: su módulo cierra la copia fuera de borrador
+terceros_referencias as (
+  select k.conrelid as tabla, k.confdeltype,
+         exists (select 1 from pg_trigger g where g.tgrelid = k.conrelid and g.tgname = 'terceros_referencia_preparar'
+                   and not g.tgisinternal and g.tgenabled <> 'D') as con_trigger,
+         exists (select 1 from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
+                  where i.indrelid = k.conrelid and a.attname = 'tercero_id') as con_indice,
+         (select count(*) from pg_attribute a
+           where a.attrelid = k.conrelid and not a.attisdropped
+             and a.attname in ('tercero_nombre', 'tercero_tipo_documento', 'tercero_numero_documento', 'tercero_dv')) as copias,
+         exists (select 1 from pg_attribute a
+                  where a.attrelid = k.conrelid and a.attname = 'tercero_id' and not a.attisdropped and not a.attnotnull) as opcional,
+         exists (select 1 from pg_constraint c join pg_class t on t.oid = c.conrelid
+                  where c.conrelid = k.conrelid and c.contype = 'c' and c.conname = t.relname || '_tercero_copia_check') as con_check,
+         k.conrelid::oid::text = any ((select con_estados from terceros_datos)::text[]) as con_estados
+  from pg_constraint k
+  where k.contype = 'f' and k.confrelid = to_regclass('public.terceros')
+    and k.conrelid is distinct from to_regclass('public.terceros_roles')
+    and k.conrelid is distinct from to_regclass('public.terceros_contactos')
+    and k.conrelid is distinct from to_regclass('public.terceros_cuentas_crm')
+),
+terceros_47 as (
+  select r.tabla::regclass::text || case when r.confdeltype <> 'r' then ' con la llave a terceros sin restrict'
+                                         when not r.con_trigger then ' sin terceros_referencia_preparar'
+                                         when not r.con_indice then ' sin índice sobre tercero_id'
+                                         when r.copias <> 4 then ' sin las cuatro columnas de copia'
+                                         else ' opcional sin su check de copias' end as motivo
+  from terceros_referencias r
+  where r.confdeltype <> 'r' or not r.con_trigger or not r.con_indice or r.copias <> 4 or (r.opcional and not r.con_check)
 )
 select orden, comprobacion, estado, detalle from (
   select 1 as orden,
@@ -1069,5 +1252,60 @@ select orden, comprobacion, estado, detalle from (
     case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
          when (select archivados from inventario_datos) is null then ''
          else 'restaurar y sacar con un documento: ' || (select archivados from inventario_datos) end
+  union all
+  select 43,
+    'terceros: una sola security definer, funciones de la API invoker con search_path y cada una ejecutable solo por quien debe',
+    case when not (select existe from hay_terceros) then 'OMITIDO'
+         when (select count(*) from terceros_43) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from terceros_43), '') end
+  union all
+  select 44,
+    'terceros: historial que la API solo lee, filas del vínculo solo con el CRM y triggers del historial y la auditoría',
+    case when not (select existe from hay_terceros) then 'OMITIDO'
+         when (select count(*) from terceros_44) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from terceros_44), '') end
+  union all
+  select 45,
+    'terceros: documento único por tipo y número, checks de la identificación y DV que cuadra',
+    case when not (select existe from hay_terceros) then 'OMITIDO'
+         when (select count(*) from terceros_45) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from terceros_45), '') end
+  union all
+  select 46,
+    'terceros: exportación con exportar_terceros, auditoría y tope',
+    case when not (select existe from hay_terceros) then 'OMITIDO'
+         when (select count(*) from terceros_46) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from terceros_46), '') end
+  union all
+  select 47,
+    'terceros: referencias desde los documentos con copias, índice, restrict y la copia cerrada fuera de borrador',
+    case when not (select existe from hay_terceros) then 'OMITIDO'
+         when (select count(*) from terceros_47) > 0 then 'DIFIERE'
+         when exists (select 1 from terceros_referencias r where not r.con_estados) then 'AVISO'
+         else 'OK' end,
+    case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
+         when (select count(*) from terceros_47) > 0 then (select string_agg(motivo, ', ' order by motivo) from terceros_47)
+         when exists (select 1 from terceros_referencias r where not r.con_estados)
+           then 'sin máquina de estados, su módulo cierra la copia fuera de borrador: '
+                || (select string_agg(r.tabla::regclass::text, ', ' order by r.tabla::regclass::text)
+                      from terceros_referencias r where not r.con_estados)
+         else '' end
+  union all
+  select 48,
+    'terceros: el mismo número de documento con tipos distintos',
+    case when not (select existe from hay_terceros) then 'OMITIDO'
+         when coalesce((select mismo_numero from terceros_datos), 0) = 0 then 'OK'
+         else 'AVISO' end,
+    case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
+         when coalesce((select mismo_numero from terceros_datos), 0) = 0 then ''
+         else (select mismo_numero from terceros_datos)::text || ' número(s) con más de un tipo: revisar si son la misma persona' end
 ) v
 order by orden;

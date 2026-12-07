@@ -18,14 +18,15 @@ Estado: `disponible` se puede activar con `tools/instalar/modulos.mjs --activar`
 | manuales | Manuales | planeado | /manuales | — | — | — | — | app_manuales | 13-manuales.sql |
 | productos | Inventario | disponible | /productos | — | — | — | — | app_productos, edit_productos | 22-catalogo.sql |
 | crm | CRM | disponible | /crm | — | — | crm | — | app_crm, edit_crm, exportar_crm, ver_salud, edit_salud | 21-crm.sql |
+| terceros | Terceros | disponible | /terceros | — | crm | — | — | app_terceros, edit_terceros, exportar_terceros | 25-terceros.sql |
 | cotizador | Cotizador | planeado | /cotizador | productos | crm | — | — | app_cotizador | 23-cotizador.sql |
 | gerencia | Gerencia | planeado | /gerencia | proyectos | — | facturacion | — | app_gerencia, view_billing | 26-gerencia.sql |
 | licitaciones | Licitaciones | planeado | /licitaciones | — | proyectos | licitaciones | fuentes | app_licitaciones, edit_tender_offers, delete_tender_offers | 27-licitaciones.sql |
 | sitio-web | Sitio web | planeado | /sitio-web | — | — | — | — | app_sitio-web, manage_blog, manage_projects, manage_brands, manage_notice, manage_leads, view_analytics | 28-sitio-web.sql |
 | inventario | Existencias | disponible | /inventario | productos | compras, ventas | — | — | app_inventario, edit_inventario, publicar_inventario, ver_costos | 24-inventario.sql |
-| compras | Compras | planeado | /compras | productos, crm | inventario | — | — | app_compras | — |
-| ventas | Ventas | planeado | /ventas | productos, crm | cotizador, inventario | — | — | app_ventas | — |
-| facturacion | Facturación | planeado | /facturacion | productos, crm | ventas, compras | facturacion | — | app_facturacion | — |
+| compras | Compras | planeado | /compras | productos, terceros | inventario | — | — | app_compras | — |
+| ventas | Ventas | planeado | /ventas | productos, terceros | cotizador, inventario, crm | — | — | app_ventas | — |
+| facturacion | Facturación | planeado | /facturacion | productos, terceros | ventas, compras | facturacion | — | app_facturacion | — |
 | cartera | Cartera | planeado | /cartera | facturacion | — | — | — | app_cartera | — |
 | contabilidad | Contabilidad | planeado | /contabilidad | — | facturacion, cartera, inventario | — | — | app_contabilidad | — |
 | rrhh | Recursos humanos | planeado | /rrhh | — | — | — | — | app_rrhh | — |
