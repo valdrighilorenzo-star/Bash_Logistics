@@ -430,7 +430,7 @@ En 2.5.
 
 ## 5. Pantallas
 
-Rutas bajo `/terceros/*` (`src/modulos/terceros/rutas.tsx` y `RutasTerceros.tsx`), con el patrón del CRM y de Productos: `CabeceraPagina`, `BarraFiltros`, `Dialogo` (con `sucio` en todo formulario: cerrar con cambios pide confirmación), `ErrorCarga` en todo error de lectura, filtros en la URL, `Cargar más` de 50 en 50. A 1280 px tablas; a 375 px tarjetas, filtros plegados y diálogos a pantalla completa. Documento siempre con `formatearDocumento` de `src/lib/documento.ts`: «NIT 900.123.456-8», «CC 1.020.304.050», «Pasaporte AB12345».
+Rutas bajo `/terceros/*` (`src/modulos/terceros/rutas.tsx` y `RutasTerceros.tsx`), con el patrón del CRM y de Productos: `CabeceraPagina`, `BarraFiltros`, `Dialogo` (con `sucio` en todo formulario: cerrar con cambios pide confirmación), `ErrorCarga` en todo error de lectura, filtros en la URL, `Cargar más` de 50 en 50. A 1280 px tablas; a 375 px tarjetas, filtros plegados y diálogos a pantalla completa. Documento siempre con `formatearDocumento` de `src/lib/documento.ts`: «NIT 900.123.456-8», «CC 1.020.304», «Pasaporte AB12345».
 
 ### 5.1 Lista (`/terceros`)
 
