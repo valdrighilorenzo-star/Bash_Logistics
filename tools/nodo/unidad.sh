@@ -27,7 +27,7 @@ case "$orden" in
   claude|codex)
     archivo=${3:?falta la orden .md}
     [ -f "$archivo" ] || { echo "no existe $archivo" >&2; exit 2; }
-    if grep -qiE '(sb_secret_|service_role|SUPABASE_DB_URL=|postgres(ql)?://)' "$archivo"; then echo "la orden parece llevar una credencial: no la envío" >&2; exit 2; fi
+    if grep -qE '(sb_secret_[A-Za-z0-9]|sb_publishable_[A-Za-z0-9]|eyJ[A-Za-z0-9_-]{20,}\.|SUPABASE_DB_URL=[^ ]|postgres(ql)?://[^ ]*:[^ ]*@)' "$archivo"; then echo "la orden parece llevar una credencial: no la envío" >&2; exit 2; fi
     nombre=$(basename "$archivo")
     [[ $nombre =~ ^[A-Za-z0-9._-]+\.md$ ]] || { echo "nombre de orden no válido: $nombre" >&2; exit 2; }
     ssh -o BatchMode=yes -o LogLevel=ERROR "$SERVIDOR" "sudo -n -iu dev bash -c 'mkdir -p ~/bl-ordenes && cat > ~/bl-ordenes/$nombre'" < "$archivo" 2> >(grep -v '^Sistema privado' >&2) || exit 2
