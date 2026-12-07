@@ -9,7 +9,7 @@
 -- transacción de la sección 0. Nunca muestra valores de la base: solo
 -- conteos, códigos (SQLSTATE) y nombres de funciones o tablas.
 --
--- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19 y 02b-auditoria-freno.sql para la 20) y las cuentas de prueba de
+-- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, 09d-bloqueo.sql para la 21 y 24-inventario.sql para la 22) y las cuentas de prueba de
 -- node tools/instalar/cuentas-prueba.mjs (instalador.cuentas_prueba con qa,
 -- miembro y admin). Sin una cuenta, sus casos salen OMITIDO.
 --
@@ -68,12 +68,23 @@
 --      del servidor, la acción sola no exime, 400 transiciones,
 --      exportaciones o importaciones seguidas no fallan, y con una homónima
 --      fuera de public no hay exención
+--  21) fecha de bloqueo: el miembro lee y no inserta, el administrador
+--      inserta con motivo y sin fecha futura con autor y hora del servidor,
+--      nadie cambia ni borra, bloqueo_exigir sin excepción, reabrir y los
+--      dos bloqueos asesores
+--  22) existencias: lectura, alta y publicación por permiso, costo cerrado
+--      sin ver_costos, cadena de privilegios de la definer por RPC, costo
+--      promedio, reverso, libro inmutable, fecha de bloqueo, lotes, series,
+--      negativas, conteo con saldo visto y suma por clave, huella del
+--      costo, archivados, niveles, importación, tope de líneas y anónimo;
+--      saldos contra libro y costos contra saldos tras cada caso
 -- Las secciones 8 a 11 salen OMITIDO si falta su archivo de 05 a 09; la 12
 -- y la 13, si falta 21-crm.sql; la 14, si falta 01b-ultimo-administrador.sql;
 -- la 15, si falta 21c-crm-exportar.sql; la 16, si falta 00b-contrato-tabla.sql
 -- (sus casos del CRM, si falta 21d-crm-contrato.sql); la 17, si falta
 -- 09b-numeracion.sql; la 18, si falta 09c-estados.sql; la 19, si falta
--- 22-catalogo.sql, y la 20, si falta 02b-auditoria-freno.sql.
+-- 22-catalogo.sql; la 20, si falta 02b-auditoria-freno.sql; la 21, si falta
+-- 09d-bloqueo.sql, y la 22, si falta 24-inventario.sql.
 -- ============================================================
 
 begin;
@@ -3235,6 +3246,1408 @@ begin
     r := r || E'\n' || case when v = '42501 auditoria_limite con motivo' then 'OK      ' else 'FALLA   ' end || '20.8  importación con una homónima fuera de public y el tope lleno → 42501 auditoria_limite con motivo · ' || v;
   end if;
 
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('rls.res', current_setting('rls.res') || r, true);
+end $$;
+
+-- ============ 21) Fecha de bloqueo: historial, sello, exigencia y bloqueo asesor ============
+-- 09d-bloqueo.sql. El miembro lee y no inserta; el administrador inserta
+-- con motivo y sin fecha futura, y el autor y la hora los pone el servidor;
+-- nadie cambia ni borra; bloqueo_exigir falla con la fecha cerrada para el
+-- miembro y para el administrador; reabrir es otra fila. La carrera entre
+-- cerrar y publicar no se provoca en una sola sesión: se comprueba el
+-- código de los dos bloqueos asesores, como la comprobación 40.
+do $$
+declare
+  r text := '';
+  v text;
+  w text;
+  v_n int;
+  v_hoy date;
+  v_cierre date;
+  v_quien text;
+  v_miembro uuid := nullif(current_setting('rls.miembro'), '')::uuid;
+  v_admin uuid := nullif(current_setting('rls.admin'), '')::uuid;
+  v_jm text;
+  v_ja text;
+  v_otro uuid := gen_random_uuid();
+begin
+  if current_setting('rls.txid', true) is distinct from txid_current()::text then
+    raise exception 'rls-simulacion: correr el archivo entero de una vez (BEGIN … ROLLBACK), no una sección suelta';
+  end if;
+  if to_regclass('public.bloqueos') is null or to_regprocedure('public.bloqueo_exigir(date,text)') is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 21    fecha de bloqueo · falta 09d-bloqueo.sql', true);
+    return;
+  end if;
+  if v_miembro is null or v_admin is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 21    fecha de bloqueo · faltan las cuentas miembro o admin', true);
+    return;
+  end if;
+  v_jm := json_build_object('sub', v_miembro, 'role', 'authenticated', 'aal', 'aal1')::text;
+  v_ja := json_build_object('sub', v_admin, 'role', 'authenticated', 'aal', 'aal2')::text;
+  perform set_config('request.jwt.claims', '', true);
+  v_hoy := (now() at time zone public.zona_instalacion())::date;
+  v_cierre := v_hoy - 30;
+
+  -- 21.1 El miembro lee y no inserta
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    select count(*) into v_n from public.bloqueos;
+    v := 'lee';
+  exception when others then v := sqlstate;
+  end;
+  begin
+    insert into public.bloqueos (fecha, motivo) values (v_cierre, 'Prueba RLS miembro');
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  reset role;
+  r := r || E'\n' || case when v = 'lee / 42501' then 'OK      ' else 'FALLA   ' end || '21.1  miembro lee bloqueos e inserta una fila → lee / 42501 · ' || v;
+
+  -- 21.2 El administrador: motivo de dos letras, fecha de mañana, ámbito
+  -- impuestos y una válida con autor y hora falsos (los pone el servidor)
+  perform set_config('request.jwt.claims', v_ja, true);
+  set local role authenticated;
+  v := '';
+  begin
+    insert into public.bloqueos (fecha, motivo) values (v_cierre, 'ab');
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    insert into public.bloqueos (fecha, motivo) values (v_hoy + 1, 'Prueba RLS mañana');
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    insert into public.bloqueos (ambito, fecha, motivo) values ('impuestos', v_cierre, 'Prueba RLS impuestos');
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    insert into public.bloqueos (fecha, motivo, autor_id, created_at) values (v_cierre, 'Prueba RLS cierre', v_otro, '2000-01-01');
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v := substr(v, 4);
+  select count(*) into v_n from public.bloqueos b
+   where b.motivo = 'Prueba RLS cierre' and b.fecha = v_cierre and b.autor_id = v_admin and b.created_at >= now();
+  r := r || E'\n' || case when v = '23514 / 23514 bloqueo_futuro / 23514 / entró' and v_n = 1 then 'OK      ' else 'FALLA   ' end || '21.2  admin con motivo corto, fecha futura, ámbito impuestos y autor falso → 23514 / 23514 bloqueo_futuro / 23514 / entró con su autor y hora · ' || v || ' / ' || v_n;
+
+  -- 21.3 Nadie de la API cambia ni borra, tampoco el administrador
+  perform set_config('request.jwt.claims', v_ja, true);
+  set local role authenticated;
+  begin
+    update public.bloqueos set motivo = 'Prueba RLS cambiado' where motivo = 'Prueba RLS cierre';
+    v := 'cambió';
+  exception when others then v := sqlstate;
+  end;
+  begin
+    delete from public.bloqueos where motivo = 'Prueba RLS cierre';
+    v := v || ' / borró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  reset role;
+  r := r || E'\n' || case when v = '42501 / 42501' then 'OK      ' else 'FALLA   ' end || '21.3  admin cambia y borra la fila → 42501 / 42501 · ' || v;
+
+  -- 21.4 bloqueo_exigir con la fecha cerrada, el día siguiente y nulo, igual
+  -- para el miembro y el administrador; un ámbito desconocido
+  v := '';
+  foreach v_quien in array array[v_jm, v_ja] loop
+    perform set_config('request.jwt.claims', v_quien, true);
+    set local role authenticated;
+    begin
+      perform public.bloqueo_exigir(v_cierre);
+      w := 'pasa';
+    exception when others then get stacked diagnostics w = pg_exception_hint; w := rtrim(sqlstate || ' ' || w);
+    end;
+    v := v || ' | ' || w;
+    begin
+      perform public.bloqueo_exigir(v_cierre + 1);
+      w := 'pasa';
+    exception when others then get stacked diagnostics w = pg_exception_hint; w := rtrim(sqlstate || ' ' || w);
+    end;
+    v := v || ' / ' || w;
+    begin
+      perform public.bloqueo_exigir(null);
+      w := 'pasa';
+    exception when others then get stacked diagnostics w = pg_exception_hint; w := rtrim(sqlstate || ' ' || w);
+    end;
+    v := v || ' / ' || w;
+    reset role;
+  end loop;
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    perform public.bloqueo_exigir(v_cierre + 1, 'impuestos');
+    w := 'pasa';
+  exception when others then get stacked diagnostics w = pg_exception_hint; w := rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v := substr(v || ' | ' || w, 4);
+  r := r || E'\n' || case when v = '23514 bloqueo_periodo / pasa / 23514 bloqueo_periodo | 23514 bloqueo_periodo / pasa / 23514 bloqueo_periodo | 22023 bloqueo_ambito' then 'OK      ' else 'FALLA   ' end || '21.4  bloqueo_exigir con la fecha cerrada, el día siguiente y nulo (miembro | admin) y ámbito impuestos → 23514 / pasa / 23514 ×2 | 22023 · ' || v;
+
+  -- 21.5 Reabrir: una fecha anterior es la nueva vigente y la fila vieja queda
+  perform set_config('request.jwt.claims', v_ja, true);
+  set local role authenticated;
+  begin
+    insert into public.bloqueos (fecha, motivo) values (v_hoy - 60, 'Prueba RLS reabre');
+    v := 'entró';
+  exception when others then v := sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  select count(*) into v_n from public.bloqueos b where b.motivo = 'Prueba RLS cierre';
+  v := v || case when public.bloqueo_fecha('global') = v_hoy - 60 then ' / vigente la anterior' else ' / vigente otra' end || ' / ' || v_n;
+  r := r || E'\n' || case when v = 'entró / vigente la anterior / 1' then 'OK      ' else 'FALLA   ' end || '21.5  admin reabre con una fecha anterior → entró / vigente la anterior / 1 fila vieja · ' || v;
+
+  -- 21.6 Anónimo: sin lectura ni EXECUTE
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  set local role anon;
+  begin
+    select count(*) into v_n from public.bloqueos;
+    v := 'lee';
+  exception when others then v := sqlstate;
+  end;
+  begin
+    perform public.bloqueo_fecha('global');
+    v := v || ' / ejecuta';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  begin
+    perform public.bloqueo_exigir(v_hoy);
+    v := v || ' / ejecuta';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  r := r || E'\n' || case when v = '42501 / 42501 / 42501' then 'OK      ' else 'FALLA   ' end || '21.6  anon lee bloqueos y ejecuta bloqueo_fecha y bloqueo_exigir → 42501 ×3 · ' || v;
+
+  -- 21.7 Los dos bloqueos asesores con la misma llave, en el código
+  select case when p.provolatile = 'v' and position('pg_advisory_xact_lock_shared(hashtext(''public.bloqueos''))' in p.prosrc) > 0
+              then 'sí' else 'no' end
+    into v from pg_catalog.pg_proc p where p.oid = 'public.bloqueo_exigir(date,text)'::regprocedure;
+  select v || ' / ' || case when position('pg_advisory_xact_lock(hashtext(''public.bloqueos''))' in p.prosrc) > 0
+                             and position('clock_timestamp()' in p.prosrc) > 0 then 'sí' else 'no' end
+    into v from pg_catalog.pg_proc p where p.oid = 'public.bloqueos_sellar()'::regprocedure;
+  r := r || E'\n' || case when v = 'sí / sí' then 'OK      ' else 'FALLA   ' end || '21.7  bloqueo_exigir volatile con el bloqueo compartido y bloqueos_sellar con el exclusivo y clock_timestamp() → sí / sí · ' || v;
+
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('rls.res', current_setting('rls.res') || r, true);
+end $$;
+
+-- ============ 22) Existencias: permisos, publicación, costo, lotes, conteo y fecha de bloqueo ============
+-- 24-inventario.sql con productos e inventario activos en la transacción
+-- (se deshace). Roles de prueba prueba-rls-inv-ver (app_inventario), -edit
+-- (más edit_inventario), -pub (más publicar_inventario), -cos (más
+-- ver_costos) y -prod (edit_productos), que se asignan y quitan a la cuenta
+-- miembro como postgres entre casos; productos, bodegas y unidades
+-- PRUEBA-RLS. Todo lo que publica o anula va por RPC como la cuenta miembro
+-- (set role authenticated con sus claims, en la función temporal
+-- prueba_rls_inv_como), nunca como postgres: así se ejercita la cadena de
+-- privilegios de la definer. Tras cada caso que publica o anula, las
+-- consultas de las comprobaciones 36 y 37 (saldos contra libro y costos
+-- contra saldos) tienen que dar 0/0. Los casos corren en el orden en que se
+-- apoyan unos en otros; 22.2 y 22.1 van al final, con filas en todo. La
+-- cuenta miembro tiene lleno su tope de auditoría (sección 20): cada
+-- publicación prueba además que la transición sigue exenta dentro de la
+-- definer.
+do $$
+declare
+  r text := '';
+  v text;
+  w text;
+  v_cuadre text;
+  v_tabla text;
+  v_quien text;
+  v_n int;
+  v_m int;
+  v_k int;
+  v_j jsonb;
+  v_res jsonb;
+  v_x numeric;
+  v_y numeric;
+  v_miembro uuid := nullif(current_setting('rls.miembro'), '')::uuid;
+  v_admin uuid := nullif(current_setting('rls.admin'), '')::uuid;
+  v_jm text;
+  v_ja text;
+  v_otro uuid := gen_random_uuid();
+  v_hoy date;
+  v_moneda text;
+  v_real_ver boolean;
+  v_real_edit boolean;
+  v_real_pub boolean;
+  v_real_cos boolean;
+  v_prov uuid;
+  v_aju uuid;
+  v_b1 uuid;
+  v_b2 uuid;
+  v_b3 uuid;
+  v_b4 uuid;
+  v_p1 uuid;
+  v_pl uuid;
+  v_ps uuid;
+  v_pv uuid;
+  v_p2 uuid;
+  v_pn uuid;
+  v_p3 uuid;
+  v_p4 uuid;
+  v_p6 uuid;
+  v_p7 uuid;
+  v_p8 uuid;
+  v_p9 uuid;
+  v_pc uuid;
+  v_pt uuid;
+  v_e1 uuid;
+  v_e2 uuid;
+  v_s1 uuid;
+  v_neg uuid;
+  v_sal uuid;
+  v_ci uuid;
+  v_d uuid;
+  v_d2 uuid;
+  v_d3 uuid;
+  v_l uuid;
+  v_lote uuid;
+  v_lineas uuid[];
+  v_t0 timestamptz;
+  v_ms int;
+  v_tope text;
+begin
+  if current_setting('rls.txid', true) is distinct from txid_current()::text then
+    raise exception 'rls-simulacion: correr el archivo entero de una vez (BEGIN … ROLLBACK), no una sección suelta';
+  end if;
+  if to_regclass('public.inventario_movimientos') is null or to_regprocedure('public.inventario_publicar(uuid)') is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 22    existencias · falta 24-inventario.sql', true);
+    return;
+  end if;
+  if v_miembro is null or v_admin is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 22    existencias · faltan las cuentas miembro o admin', true);
+    return;
+  end if;
+  v_jm := json_build_object('sub', v_miembro, 'role', 'authenticated', 'aal', 'aal1')::text;
+  v_ja := json_build_object('sub', v_admin, 'role', 'authenticated', 'aal', 'aal2')::text;
+
+  -- Datos de prueba, como postgres: módulos activos, sin fecha de bloqueo
+  -- que estorbe (reabre en 2000-01-01) y sin negativas
+  perform set_config('request.jwt.claims', '', true);
+  begin
+    insert into public.modulos_instalacion (slug, activo) values ('productos', true)
+    on conflict (slug) do update set activo = true;
+    insert into public.modulos_instalacion (slug, activo) values ('inventario', true)
+    on conflict (slug) do update set activo = true;
+  exception when others then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 22    existencias · no se pudo activar el módulo en la transacción: ' || sqlstate, true);
+    return;
+  end;
+  v_hoy := (now() at time zone public.zona_instalacion())::date;
+  select i.moneda_base into v_moneda from public.instalacion i where i.id = 1;
+  insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre para la simulación');
+  update public.instalacion
+     set ajustes = jsonb_set(ajustes, '{inventario}', coalesce(ajustes -> 'inventario', '{}'::jsonb) || '{"negativas": false}'::jsonb)
+   where id = 1;
+  delete from public.user_roles where user_id = v_miembro and role like 'prueba-rls-%';
+
+  select b.id into v_prov from public.inventario_bodegas b where b.codigo = 'PROVEEDOR' and b.sistema;
+  select b.id into v_aju from public.inventario_bodegas b where b.codigo = 'AJUSTE' and b.sistema;
+  insert into public.inventario_bodegas (codigo, nombre) values ('PRUEBA-RLS-B1', 'Prueba RLS bodega 1') returning id into v_b1;
+  insert into public.inventario_bodegas (codigo, nombre) values ('PRUEBA-RLS-B2', 'Prueba RLS bodega 2') returning id into v_b2;
+  insert into public.inventario_bodegas (codigo, nombre) values ('PRUEBA-RLS-B3', 'Prueba RLS bodega 3') returning id into v_b3;
+  insert into public.inventario_bodegas (codigo, nombre) values ('PRUEBA-RLS-B4', 'Prueba RLS bodega 4') returning id into v_b4;
+  insert into public.productos_unidades (clave, nombre, decimales) values
+    ('prueba_rls_inv_caja', 'Prueba RLS inv caja', 0), ('prueba_rls_inv_par', 'Prueba RLS inv par', 0)
+  on conflict do nothing;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-1', 'Prueba RLS inv uno') returning id into v_p1;
+  insert into public.productos (codigo, nombre, seguimiento) values ('PRUEBA-RLS-INV-L', 'Prueba RLS inv lote', 'lote') returning id into v_pl;
+  insert into public.productos (codigo, nombre, seguimiento) values ('PRUEBA-RLS-INV-S', 'Prueba RLS inv serie', 'serie') returning id into v_ps;
+  insert into public.productos (codigo, nombre, tipo) values ('PRUEBA-RLS-INV-V', 'Prueba RLS inv servicio', 'servicio') returning id into v_pv;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-2', 'Prueba RLS inv negativas') returning id into v_p2;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-N', 'Prueba RLS inv negativo') returning id into v_pn;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-3', 'Prueba RLS inv conteo') returning id into v_p3;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-4', 'Prueba RLS inv sin costo') returning id into v_p4;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-6', 'Prueba RLS inv sin movimientos') returning id into v_p6;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-7', 'Prueba RLS inv caja') returning id into v_p7;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-8', 'Prueba RLS inv archivado') returning id into v_p8;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-9', 'Prueba RLS inv reverso') returning id into v_p9;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-C', 'Prueba RLS inv contado') returning id into v_pc;
+  insert into public.productos (codigo, nombre) values ('PRUEBA-RLS-INV-T', 'Prueba RLS inv tope') returning id into v_pt;
+  insert into public.productos_conversiones (producto_id, unidad, factor) values
+    (v_ps, 'prueba_rls_inv_par', 2), (v_p7, 'prueba_rls_inv_caja', 12);
+  insert into public.roles (name, permissions) values
+    ('prueba-rls-inv-ver', array['app_inventario']),
+    ('prueba-rls-inv-edit', array['app_inventario', 'edit_inventario']),
+    ('prueba-rls-inv-pub', array['app_inventario', 'edit_inventario', 'publicar_inventario']),
+    ('prueba-rls-inv-cos', array['app_inventario', 'edit_inventario', 'publicar_inventario', 'ver_costos']),
+    ('prueba-rls-inv-prod', array['app_productos', 'edit_productos']);
+
+  -- Permisos que la cuenta miembro ya tiene por un rol de la instalación: los
+  -- casos que los niegan salen OMITIDO
+  perform set_config('request.jwt.claims', v_jm, true);
+  v_real_ver := public.puede_ver_app('inventario');
+  v_real_edit := public.has_perm('edit_inventario');
+  v_real_pub := public.has_perm('publicar_inventario');
+  v_real_cos := public.has_perm('ver_costos');
+  perform set_config('request.jwt.claims', '', true);
+
+  -- Funciones temporales de la prueba (pg_temp, se deshacen con todo)
+  create function pg_temp.prueba_rls_inv_rol(p_miembro uuid, p_rol text) returns void language plpgsql as $f$
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    delete from public.user_roles where user_id = p_miembro and role like 'prueba-rls-inv-%';
+    if p_rol is not null then
+      insert into public.user_roles (user_id, role) values (p_miembro, p_rol);
+    end if;
+  end;
+  $f$;
+
+  -- Documento con sus líneas y costos, como postgres. Cada línea: p
+  -- (producto), c (cantidad), u (unidad), lote, vence, costo y contada
+  create function pg_temp.prueba_rls_inv_doc(p_tipo text, p_bodega uuid, p_destino uuid, p_lineas jsonb, p_fecha date default null)
+  returns uuid language plpgsql as $f$
+  declare
+    v_id uuid;
+    v_linea uuid;
+    x jsonb;
+    i int := 0;
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into public.inventario_documentos (tipo, fecha, bodega_id, bodega_destino_id)
+    values (p_tipo, coalesce(p_fecha, (now() at time zone public.zona_instalacion())::date), p_bodega, p_destino)
+    returning id into v_id;
+    for x in select e.value from jsonb_array_elements(p_lineas) e loop
+      i := i + 1;
+      insert into public.inventario_lineas (documento_id, orden, producto_id, unidad, cantidad, lote_codigo, lote_vencimiento, contada)
+      values (v_id, i, (x ->> 'p')::uuid, x ->> 'u', (x ->> 'c')::numeric, x ->> 'lote', (x ->> 'vence')::date,
+              coalesce((x ->> 'contada')::boolean, true))
+      returning id into v_linea;
+      if x ? 'costo' then
+        insert into public.inventario_lineas_costos (linea_id, costo_unitario) values (v_linea, (x ->> 'costo')::numeric);
+      end if;
+    end loop;
+    return v_id;
+  end;
+  $f$;
+
+  -- Publicar o anular por RPC como la sesión de p_claims: 'publicado',
+  -- 'anulado' o el SQLSTATE con la pista
+  create function pg_temp.prueba_rls_inv_como(p_claims text, p_accion text, p_id uuid, p_motivo text default null)
+  returns text language plpgsql as $f$
+  declare
+    v text;
+    w text;
+  begin
+    perform set_config('request.jwt.claims', p_claims, true);
+    set local role authenticated;
+    begin
+      if p_accion = 'publicar' then
+        perform public.inventario_publicar(p_id);
+        v := 'publicado';
+      else
+        perform public.inventario_anular(p_id, p_motivo);
+        v := 'anulado';
+      end if;
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint;
+      v := rtrim(sqlstate || ' ' || coalesce(w, ''));
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    return v;
+  end;
+  $f$;
+
+  -- Comprobaciones 36 y 37: claves con el saldo distinto del libro y
+  -- productos con costos que no cuadran; '0/0' si todo cuadra
+  create function pg_temp.prueba_rls_inv_cuadre() returns text language sql as $f$
+    select (select count(*)
+              from public.inventario_saldos s
+              full outer join (select x.producto_id, x.bodega_id, x.lote_id, sum(x.q) as q
+                                 from (select m.producto_id, m.hacia_id as bodega_id, m.lote_id, m.cantidad as q
+                                         from public.inventario_movimientos m
+                                       union all
+                                       select m.producto_id, m.desde_id, m.lote_id, -m.cantidad from public.inventario_movimientos m) x
+                                 join public.inventario_bodegas b on b.id = x.bodega_id and b.tipo = 'interna'
+                                group by x.producto_id, x.bodega_id, x.lote_id) l
+                on l.producto_id = s.producto_id and l.bodega_id = s.bodega_id
+               and coalesce(l.lote_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                 = coalesce(s.lote_id, '00000000-0000-0000-0000-000000000000'::uuid)
+             where coalesce(s.cantidad, 0) <> coalesce(l.q, 0))::text
+        || '/' ||
+           (select count(*)
+              from public.inventario_costos c
+              full outer join (select s.producto_id, sum(s.cantidad) as q from public.inventario_saldos s group by s.producto_id) s
+                on s.producto_id = c.producto_id
+             where coalesce(c.cantidad, 0) <> coalesce(s.q, 0) or (coalesce(c.cantidad, 0) = 0 and coalesce(c.valor, 0) <> 0))::text;
+  $f$;
+
+  -- 22.4 Con edit_inventario: alta mandando estado, número o autoría (sin
+  -- grant de columna) y alta sin ellos, sellada; como postgres, alta fuera
+  -- del estado inicial
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-edit');
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  v := '';
+  begin
+    insert into public.inventario_documentos (tipo, bodega_id, estado) values ('entrada', v_b1, 'publicado');
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  begin
+    insert into public.inventario_documentos (tipo, bodega_id, numero) values ('entrada', v_b1, 'EN-PRUEBA');
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  begin
+    insert into public.inventario_documentos (tipo, bodega_id, created_by) values ('entrada', v_b1, v_otro);
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  begin
+    insert into public.inventario_documentos (tipo, bodega_id) values ('entrada', v_b1) returning id into v_e1;
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  begin
+    insert into public.inventario_documentos (tipo, bodega_id, estado) values ('entrada', v_b1, 'publicado');
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  v := substr(v, 4);
+  select count(*) into v_n from public.inventario_documentos d
+   where d.id = v_e1 and d.numero is null and d.estado = 'borrador' and d.created_by = v_miembro and d.updated_by = v_miembro;
+  r := r || E'\n' || case when v = '42501 / 42501 / 42501 / entró / 23514 estados_inicial' and v_n = 1 then 'OK      ' else 'FALLA   ' end || '22.4  con edit_inventario: alta con estado, número o autoría (sin grant) y alta sellada; postgres con estado publicado → 42501 ×3 / entró / 23514 estados_inicial / 1 · ' || v || ' / ' || v_n;
+
+  -- 22.5 Líneas que la base rechaza: servicio, cantidad 0 en una entrada,
+  -- 1,5 en und, producto con lote sin lote, sin seguimiento con lote, serie
+  -- de 2 und y serie de 1 en una unidad de factor 2 (la regla usa cantidad ×
+  -- factor y no la columna generada)
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  v := '';
+  for v_j in select e.value from jsonb_array_elements(jsonb_build_array(
+                 jsonb_build_object('p', v_pv, 'c', 1),
+                 jsonb_build_object('p', v_p1, 'c', 0),
+                 jsonb_build_object('p', v_p1, 'c', 1.5),
+                 jsonb_build_object('p', v_pl, 'c', 1),
+                 jsonb_build_object('p', v_p1, 'c', 1, 'lote', 'X1'),
+                 jsonb_build_object('p', v_ps, 'c', 2, 'lote', 'S9'),
+                 jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S9', 'u', 'prueba_rls_inv_par'))) e loop
+    begin
+      insert into public.inventario_lineas (documento_id, producto_id, unidad, cantidad, lote_codigo)
+      values (v_e1, (v_j ->> 'p')::uuid, v_j ->> 'u', (v_j ->> 'c')::numeric, v_j ->> 'lote');
+      v := v || ' / entró';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+    end;
+  end loop;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v := substr(v, 4);
+  r := r || E'\n' || case when v = '23514 inventario_servicio / 23514 inventario_cantidad / 23514 inventario_decimales / 23514 inventario_lote_requerido / 23514 inventario_sin_seguimiento / 23514 inventario_serie_unitaria / 23514 inventario_serie_unitaria' then 'OK      ' else 'FALLA   ' end || '22.5  líneas de un servicio, cantidad 0, 1,5 und, lote que falta o sobra, serie de 2 y serie de 1 × factor 2 → 23514 ×7 con su pista · ' || v;
+
+  -- 22.6 Costo de una línea: sin ver_costos no entra; con él, mandar la
+  -- huella no tiene grant y sin mandarla entra con la moneda base y la huella
+  -- de la línea
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  insert into public.inventario_lineas (documento_id, orden, producto_id, cantidad) values (v_e1, 1, v_p1, 10) returning id into v_l;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if v_real_cos then
+    r := r || E'\nOMITIDO 22.6  costo sin ver_costos · la cuenta miembro ya tiene ver_costos por un rol de la instalación';
+    insert into public.inventario_lineas_costos (linea_id, costo_unitario) values (v_l, 100);
+  else
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      insert into public.inventario_lineas_costos (linea_id, costo_unitario) values (v_l, 100);
+      v := 'entró';
+    exception when others then v := sqlstate;
+    end;
+    reset role;
+    perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-cos');
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      insert into public.inventario_lineas_costos (linea_id, costo_unitario, producto_id, unidad) values (v_l, 100, v_otro, 'prueba_rls_inv_caja');
+      v := v || ' / entró';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    begin
+      insert into public.inventario_lineas_costos (linea_id, costo_unitario) values (v_l, 100);
+      v := v || ' / entró';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    select count(*) into v_n from public.inventario_lineas_costos k
+     where k.linea_id = v_l and k.costo_unitario = 100 and k.costo_unitario_moneda = v_moneda
+       and k.producto_id = v_p1 and k.unidad = 'und' and k.created_by = v_miembro;
+    r := r || E'\n' || case when v = '42501 / 42501 / entró' and v_n = 1 then 'OK      ' else 'FALLA   ' end || '22.6  costo sin ver_costos; con ver_costos mandando la huella y sin mandarla → 42501 / 42501 / entró con moneda base y huella · ' || v || ' / ' || v_n;
+  end if;
+
+  -- 22.6b Un costo guardado en una moneda que ya no es la base (la moneda
+  -- base cambió con el borrador abierto) no se edita: cambiar solo el importe
+  -- se rechaza en vez de reinterpretarlo en la moneda nueva. La moneda vieja
+  -- se simula saltando los triggers y se restaura al final.
+  set local session_replication_role = replica;
+  update public.inventario_lineas_costos k
+     set costo_unitario_moneda = case when v_moneda = 'EUR' then 'USD' else 'EUR' end
+   where k.linea_id = v_l;
+  set local session_replication_role = origin;
+  begin
+    update public.inventario_lineas_costos k set costo_unitario = 200 where k.linea_id = v_l;
+    v := 'entró';
+  exception when others then
+    get stacked diagnostics w = pg_exception_hint;
+    v := sqlstate || ' ' || coalesce(w, '');
+  end;
+  set local session_replication_role = replica;
+  update public.inventario_lineas_costos k set costo_unitario_moneda = v_moneda, costo_unitario = 100 where k.linea_id = v_l;
+  set local session_replication_role = origin;
+  r := r || E'\n' || case when v = '23514 inventario_moneda' then 'OK      ' else 'FALLA   ' end || '22.6b editar el importe de un costo guardado en una moneda que ya no es la base → 23514 inventario_moneda · ' || v;
+
+  -- 22.7 Sin publicar_inventario no publica ni cambia el estado; con él,
+  -- aplicar_transicion directo choca con el privilegio de columna (antes que
+  -- la RLS) y el documento sigue en borrador sin movimientos
+  if v_real_pub then
+    r := r || E'\nOMITIDO 22.7  sin publicar_inventario · la cuenta miembro ya lo tiene por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-edit');
+    v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_e1);
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      update public.inventario_documentos set estado = 'publicado' where id = v_e1;
+      v := v || ' / cambió';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    reset role;
+    perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-pub');
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      perform public.aplicar_transicion('inventario_documento', v_e1, 'borrador', 'publicado');
+      v := v || ' / cambió';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    select count(*) into v_n from public.inventario_documentos d
+     where d.id = v_e1 and d.estado = 'borrador'
+       and not exists (select 1 from public.inventario_movimientos m where m.documento_id = v_e1);
+    r := r || E'\n' || case when v = '42501 inventario_sin_permiso / 42501 / 42501' and v_n = 1 then 'OK      ' else 'FALLA   ' end || '22.7  sin publicar_inventario publica y cambia el estado; con él, aplicar_transicion directo → 42501 ×3 y sigue en borrador · ' || v || ' / ' || v_n;
+  end if;
+
+  -- 22.8 Por RPC: entrada sin costo; la de 10 und a 100 con número de la
+  -- serie, un movimiento PROVEEDOR → bodega, saldo 10, C 100 y la transición
+  -- del miembro; authenticated sigue sin series_siguiente ni
+  -- inventario_aplicar
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1)));
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-pub');
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-cos');
+  w := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_e1);
+  select case when w = 'publicado' and d.numero like s.prefijo || '%' then 'publicado con número' else w end into w
+    from public.inventario_documentos d, public.series s where d.id = v_e1 and s.clave = 'inventario_entrada';
+  v := v || ' / ' || w;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  select count(*) into v_n from public.inventario_movimientos m
+   where m.documento_id = v_e1 and m.desde_id = v_prov and m.hacia_id = v_b1 and m.cantidad = 10 and m.autor_id = v_miembro;
+  select count(*) into v_m from public.inventario_saldos s
+   where s.producto_id = v_p1 and s.bodega_id = v_b1 and s.lote_id is null and s.cantidad = 10;
+  select count(*) into v_k from public.inventario_costos k
+   where k.producto_id = v_p1 and k.cantidad = 10 and k.valor = 1000 and k.costo_promedio = 100;
+  v := v || ' / ' || v_n || v_m || v_k;
+  select count(*) into v_n from public.audit_log a
+   where a.action = 'estados.transicion' and a.entity = 'inventario_documento' and a.entity_id = v_e1::text and a.user_id = v_miembro;
+  v := v || ' / ' || v_n || ' / '
+       || case when has_function_privilege('authenticated', 'public.series_siguiente(text,date)', 'execute') then 'ejecuta' else 'no' end || ' '
+       || case when has_function_privilege('authenticated', 'public.inventario_aplicar(uuid,boolean,text)', 'execute') then 'ejecuta' else 'no' end;
+  r := r || E'\n' || case when v = '23514 inventario_sin_costo / publicado con número / 111 / 1 / no no' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.8  por RPC: entrada sin costo; con costo 100 por 10 und; series_siguiente e inventario_aplicar para authenticated → 23514 inventario_sin_costo / publicado con número, movimiento, saldo 10 y C 100 / transición del miembro / no no · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.9 Entrada de 10 a 130 (C 115), salida de 5 (−575, saldo 15) y salida
+  -- de 20 (sin existencias, saldo 15)
+  v_e2 := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'costo', 130)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_e2);
+  select k.costo_promedio into v_x from public.inventario_costos k where k.producto_id = v_p1;
+  v := v || case when v_x = 115 then ' C 115' else ' C ' || coalesce(v_x::text, '-') end;
+  v_s1 := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 5)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_s1);
+  select mv.valor into v_x from public.inventario_movimientos m join public.inventario_movimientos_valor mv on mv.movimiento_id = m.id
+   where m.documento_id = v_s1;
+  select s.cantidad into v_y from public.inventario_saldos s where s.producto_id = v_p1 and s.bodega_id = v_b1 and s.lote_id is null;
+  v := v || case when v_x = -575 then ' -575' else ' ' || coalesce(v_x::text, '-') end || case when v_y = 15 then ' saldo 15' else ' saldo ' || coalesce(v_y::text, '-') end;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 20)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select s.cantidad into v_y from public.inventario_saldos s where s.producto_id = v_p1 and s.bodega_id = v_b1 and s.lote_id is null;
+  v := v || case when v_y = 15 then ' saldo 15' else ' saldo ' || coalesce(v_y::text, '-') end;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado C 115 / publicado -575 saldo 15 / 23514 inventario_sin_existencias saldo 15' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.9  entrada de 10 a 130, salida de 5 y salida de 20 → C 115 / -575 saldo 15 / 23514 inventario_sin_existencias saldo 15 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.10 Traslado de 5 (saldos 10 y 5, C 115 sin cambio) y salida de los
+  -- 15 que quedan, desde las dos bodegas (−1 150 y −575: V 0, C 115)
+  v_d := pg_temp.prueba_rls_inv_doc('traslado', v_b1, v_b2, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 5)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_saldos s
+   where s.producto_id = v_p1 and s.lote_id is null
+     and ((s.bodega_id = v_b1 and s.cantidad = 10) or (s.bodega_id = v_b2 and s.cantidad = 5));
+  select count(*) into v_m from public.inventario_costos k where k.producto_id = v_p1 and k.costo_promedio = 115 and k.valor = 1725;
+  v := v || ' ' || v_n || ' ' || v_m;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10)));
+  v_d2 := pg_temp.prueba_rls_inv_doc('salida', v_b2, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 5)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d) || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d2);
+  select sum(mv.valor) into v_x from public.inventario_movimientos m join public.inventario_movimientos_valor mv on mv.movimiento_id = m.id
+   where m.documento_id in (v_d, v_d2);
+  select count(*) into v_k from public.inventario_costos k where k.producto_id = v_p1 and k.cantidad = 0 and k.valor = 0 and k.costo_promedio = 115;
+  v := v || ' / ' || case when v_x = -1725 then '-1725' else coalesce(v_x::text, '-') end || ' ' || v_k;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado 2 1 / publicado / publicado / -1725 1' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.10 traslado de 5 y salida de los 15 desde las dos bodegas → saldos 10 y 5 con C 115 / -1725, V 0 y C 115 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.11 Libro, valor, saldos y costos: ni el miembro con los cuatro
+  -- permisos ni el administrador insertan, cambian o borran; como postgres,
+  -- el libro sigue inmutable
+  v := '';
+  foreach v_quien in array array[v_jm, v_ja] loop
+    perform set_config('request.jwt.claims', v_quien, true);
+    set local role authenticated;
+    v_n := 0;
+    foreach v_tabla in array array['inventario_movimientos', 'inventario_movimientos_valor', 'inventario_saldos', 'inventario_costos'] loop
+      begin
+        execute format('insert into public.%I default values', v_tabla);
+        v_n := v_n + 1;
+      exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+      end;
+      begin
+        execute format('update public.%I set %I = %I where false', v_tabla,
+                       case when v_tabla = 'inventario_movimientos_valor' then 'valor' else 'cantidad' end,
+                       case when v_tabla = 'inventario_movimientos_valor' then 'valor' else 'cantidad' end);
+        v_n := v_n + 1;
+      exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+      end;
+      begin
+        execute format('delete from public.%I where false', v_tabla);
+        v_n := v_n + 1;
+      exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+      end;
+    end loop;
+    reset role;
+    v := v || ' / ' || v_n;
+  end loop;
+  perform set_config('request.jwt.claims', '', true);
+  begin
+    update public.inventario_movimientos m set cantidad = m.cantidad where m.documento_id = v_e1;
+    w := 'cambió';
+  exception when others then get stacked diagnostics w = pg_exception_hint; w := rtrim(sqlstate || ' ' || w);
+  end;
+  v := substr(v, 4) || ' / ' || w;
+  r := r || E'\n' || case when v = '0 / 0 / 42501 inventario_libro_inmutable' then 'OK      ' else 'FALLA   ' end || '22.11 insert, update y delete en libro, valor, saldos y costos (miembro / admin, cuántos no dieron 42501); postgres cambia un movimiento → 0 / 0 / 42501 inventario_libro_inmutable · ' || v;
+
+  -- 22.12 Línea y documento publicados: cambiar y borrar, como miembro con
+  -- edit_inventario y como admin, no toca ninguna fila
+  v := '';
+  foreach v_quien in array array[v_jm, v_ja] loop
+    perform set_config('request.jwt.claims', v_quien, true);
+    set local role authenticated;
+    begin
+      update public.inventario_lineas set cantidad = 11 where documento_id = v_e1;
+      get diagnostics v_n = row_count;
+      v := v || ' / ' || v_n || ' filas';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+    end;
+    begin
+      delete from public.inventario_lineas where documento_id = v_e1;
+      get diagnostics v_n = row_count;
+      v := v || ' / ' || v_n || ' filas';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+    end;
+    begin
+      update public.inventario_documentos set referencia = 'Prueba RLS' where id = v_e1;
+      get diagnostics v_n = row_count;
+      v := v || ' / ' || v_n || ' filas';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+    end;
+    begin
+      delete from public.inventario_documentos where id = v_e1;
+      get diagnostics v_n = row_count;
+      v := v || ' / ' || v_n || ' filas';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+    end;
+    reset role;
+  end loop;
+  perform set_config('request.jwt.claims', '', true);
+  v := substr(v, 4);
+  select count(*) into v_n from public.inventario_documentos d where d.id = v_e1 and d.estado = 'publicado' and d.referencia is null;
+  select count(*) into v_m from public.inventario_lineas l where l.documento_id = v_e1 and l.cantidad = 10;
+  r := r || E'\n' || case when v !~ '[1-9][0-9]* filas' and v_n = 1 and v_m = 1 then 'OK      ' else 'FALLA   ' end || '22.12 cambiar y borrar línea y documento publicados (miembro, admin) → 0 filas o 42501 estados_borrado, sin cambios · ' || v || ' / ' || v_n || v_m;
+
+  -- 22.13 Por RPC: anular sin motivo; anular la entrada del 22.8 (ya salió);
+  -- anular la salida del 22.9 (reverso +5 y +575 con su transición) y
+  -- anularla otra vez
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_e1, null);
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_e1, 'Prueba RLS anula la entrada');
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_s1, 'Prueba RLS anula la salida');
+  select count(*) into v_n from public.inventario_saldos s
+   where s.producto_id = v_p1 and s.bodega_id = v_b1 and s.lote_id is null and s.cantidad = 5;
+  select mv.valor into v_x from public.inventario_movimientos m join public.inventario_movimientos_valor mv on mv.movimiento_id = m.id
+   where m.documento_id = v_s1 and m.revierte_id is not null;
+  select count(*) into v_m from public.audit_log a
+   where a.action = 'estados.transicion' and a.entity_id = v_s1::text and a.detail = 'publicado → anulado' and a.user_id = v_miembro;
+  v := v || ' ' || v_n || ' ' || case when v_x = 575 then '+575' else coalesce(v_x::text, '-') end || ' ' || v_m;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_s1, 'Prueba RLS otra vez');
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = '22023 inventario_motivo / 23514 inventario_sin_existencias / anulado 1 +575 1 / 40001 estados_conflicto' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.13 anular sin motivo, la entrada ya salida, la salida y otra vez → 22023 / 23514 inventario_sin_existencias / anulado con saldo 5, +575 y transición / 40001 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.14 Fecha de bloqueo en ayer: publicar con fecha de anteayer como
+  -- miembro y como admin; anular uno de anteayer publicado antes del cierre;
+  -- publicar con fecha de mañana. Después se reabre
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'costo', 115)), v_hoy - 2);
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  insert into public.bloqueos (fecha, motivo) values (v_hoy - 1, 'Prueba RLS cierre de ayer');
+  v_d2 := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'costo', 100)), v_hoy - 2);
+  v_d3 := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'costo', 100)), v_hoy + 1);
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d2)
+         || ' / ' || pg_temp.prueba_rls_inv_como(v_ja, 'publicar', v_d2)
+         || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_d, 'Prueba RLS anula en lo cerrado')
+         || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d3);
+  insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre');
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado / 23514 bloqueo_periodo / 23514 bloqueo_periodo / 23514 bloqueo_periodo / 22023 inventario_fecha_futura' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.14 con cierre en ayer: publicar de anteayer (miembro y admin), anular uno de anteayer, publicar de mañana → 23514 bloqueo_periodo ×3 / 22023 inventario_fecha_futura · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.15 Lote: entrada con l-1 y vencimiento (crea L-1); salida de L-2;
+  -- otra entrada de L-1 con otro vencimiento
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_pl, 'c', 5, 'lote', 'l-1', 'vence', v_hoy + 90, 'costo', 10)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_lotes l where l.producto_id = v_pl and l.codigo = 'L-1' and l.vencimiento = v_hoy + 90;
+  v := v || ' ' || v_n;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_pl, 'c', 1, 'lote', 'L-2')));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_pl, 'c', 1, 'lote', 'L-1', 'vence', v_hoy + 120, 'costo', 10)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado 1 / 23514 inventario_lote_no_existe / 23514 inventario_lote_vencimiento' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.15 entrada con lote l-1 y vencimiento, salida de L-2, entrada de L-1 con otro vencimiento → publicado con L-1 / 23514 inventario_lote_no_existe / 23514 inventario_lote_vencimiento · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.16 Serie: entrada de S1; otra entrada de S1; salida de S1 dos veces
+  -- en el mismo documento. Tras cada uno, ningún saldo del lote negativo y
+  -- el total de S1 en 0 o 1
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S1', 'costo', 50)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select l.id into v_lote from public.inventario_lotes l where l.producto_id = v_ps and l.codigo = 'S1';
+  select count(*) filter (where s.cantidad < 0), coalesce(sum(s.cantidad), 0) into v_n, v_x from public.inventario_saldos s where s.lote_id = v_lote;
+  v := v || case when v_n = 0 and v_x in (0, 1) then ' bien' else ' mal' end;
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S1', 'costo', 50)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) filter (where s.cantidad < 0), coalesce(sum(s.cantidad), 0) into v_n, v_x from public.inventario_saldos s where s.lote_id = v_lote;
+  v := v || case when v_n = 0 and v_x in (0, 1) then ' bien' else ' mal' end;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S1'), jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S1')));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) filter (where s.cantidad < 0), coalesce(sum(s.cantidad), 0) into v_n, v_x from public.inventario_saldos s where s.lote_id = v_lote;
+  v := v || case when v_n = 0 and v_x in (0, 1) then ' bien' else ' mal' end;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado bien / 23514 inventario_serie_repetida bien / 23514 inventario_sin_existencias bien' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.16 entrada de la serie S1, otra entrada de S1, salida de S1 dos veces → publicado / 23514 inventario_serie_repetida / 23514 inventario_sin_existencias, S1 en 0 o 1 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.17 Negativas admitidas: salida mayor que el saldo de un producto sin
+  -- lote (entra, -3); de un producto con lote (no); con "negativas": "true"
+  -- en texto (falla cerrado)
+  update public.instalacion set ajustes = jsonb_set(ajustes, '{inventario,negativas}', 'true'::jsonb) where id = 1;
+  v_neg := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p2, 'c', 3)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_neg);
+  select s.cantidad into v_x from public.inventario_saldos s where s.producto_id = v_p2 and s.bodega_id = v_b1 and s.lote_id is null;
+  v := v || case when v_x = -3 then ' saldo -3' else ' saldo ' || coalesce(v_x::text, '-') end;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_pl, 'c', 100, 'lote', 'L-1')));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  update public.instalacion set ajustes = jsonb_set(ajustes, '{inventario,negativas}', '"true"'::jsonb) where id = 1;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p2, 'c', 1)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  update public.instalacion set ajustes = jsonb_set(ajustes, '{inventario,negativas}', 'true'::jsonb) where id = 1;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado saldo -3 / 23514 inventario_sin_existencias / 23514 inventario_sin_existencias' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.17 con negativas: salida mayor que el saldo sin lote, con lote, y con "true" en texto → publicado saldo -3 / 23514 / 23514 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.36 Reverso de una salida sin costo (producto nunca valorado, con
+  -- negativas): entra con valor 0 y el costo promedio sigue nulo
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_neg, 'Prueba RLS anula la salida sin costo');
+  select mv.valor, mv.costo_unitario into v_x, v_y
+    from public.inventario_movimientos m join public.inventario_movimientos_valor mv on mv.movimiento_id = m.id
+   where m.documento_id = v_neg and m.revierte_id is not null;
+  select count(*) into v_n from public.inventario_costos k
+   where k.producto_id = v_p2 and k.cantidad = 0 and k.valor = 0 and k.costo_promedio is null;
+  v := v || case when v_x = 0 and v_y is null then ' valor 0' else ' valor ' || coalesce(v_x::text, '-') end || ' ' || v_n;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'anulado valor 0 1' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.36 anular una salida sin costo de un producto nunca valorado → anulado con valor 0 y C nulo · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.32 Negativas: un saldo de -10 sin lote; desactivarlas; entrada de 5
+  -- (sube a -5); salida de 1 (no); archivar la bodega con -5 (no) y otra con
+  -- historial y saldos en 0 (sí)
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b3, null, jsonb_build_array(jsonb_build_object('p', v_pn, 'c', 10)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  update public.instalacion set ajustes = jsonb_set(ajustes, '{inventario,negativas}', 'false'::jsonb) where id = 1;
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b3, null, jsonb_build_array(jsonb_build_object('p', v_pn, 'c', 5, 'costo', 10)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select s.cantidad into v_x from public.inventario_saldos s where s.producto_id = v_pn and s.bodega_id = v_b3 and s.lote_id is null;
+  v := v || case when v_x = -5 then ' saldo -5' else ' saldo ' || coalesce(v_x::text, '-') end;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b3, null, jsonb_build_array(jsonb_build_object('p', v_pn, 'c', 1)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    update public.inventario_bodegas set archivado_en = now() where id = v_b3;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    update public.inventario_bodegas set archivado_en = now() where id = v_b2;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado / publicado saldo -5 / 23514 inventario_sin_existencias / 23514 inventario_bodega_con_existencias / 1 filas' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.32 saldo -10, sin negativas: entrada de 5, salida de 1, archivar con -5 y con saldos en 0 → publicado saldo -5 / 23514 / 23514 inventario_bodega_con_existencias / 1 filas · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.18 Con edit_productos: seguimiento y tipo de un producto con
+  -- movimientos; archivar uno con existencias; seguimiento de uno sin
+  -- movimientos, con su fila en el historial
+  insert into public.user_roles (user_id, role) values (v_miembro, 'prueba-rls-inv-prod');
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  v := '';
+  begin
+    update public.productos set seguimiento = 'lote' where id = v_p1;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    update public.productos set tipo = 'servicio' where id = v_p1;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    update public.productos set archivado_en = now() where id = v_p1;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    update public.productos set seguimiento = 'lote' where id = v_p6;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v := substr(v, 4);
+  select count(*) into v_n from public.productos_cambios k
+   where k.entidad = 'producto' and k.entidad_id = v_p6::text and k.operacion = 'update' and 'seguimiento' = any (k.campos);
+  r := r || E'\n' || case when v = '23514 inventario_seguimiento_fijo / 23514 inventario_tipo_fijo / 23514 inventario_con_existencias / 1 filas' and v_n = 1 then 'OK      ' else 'FALLA   ' end || '22.18 seguimiento y tipo con movimientos, archivar con existencias, seguimiento sin movimientos → 23514 ×3 con su pista / 1 filas con historial · ' || v || ' / ' || v_n;
+
+  -- 22.19 Conteo: el saldo visto no cambia al escribir lo contado; otra
+  -- salida lo deja viejo y la publicación falla; Actualizar saldos y publica
+  -- la diferencia hacia AJUSTE
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-cos');
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p3, 'c', 10, 'costo', 50)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d2 := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, '[]'::jsonb);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  insert into public.inventario_lineas (documento_id, orden, producto_id, cantidad) values (v_d2, 1, v_p3, 8) returning id into v_l;
+  reset role;
+  v_d3 := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p3, 'c', 1)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d3);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  update public.inventario_lineas set cantidad = 7 where id = v_l;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  select l.cantidad_sistema into v_x from public.inventario_lineas l where l.id = v_l;
+  v := v || case when v_x = 10 then ' / sin cambio' else ' / cambió a ' || coalesce(v_x::text, '-') end;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d2);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  update public.inventario_lineas set cantidad_sistema = null where documento_id = v_d2;
+  reset role;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d2);
+  select count(*) into v_n from public.inventario_movimientos m
+   where m.documento_id = v_d2 and m.desde_id = v_b1 and m.hacia_id = v_aju and m.cantidad = 2;
+  v := v || ' ' || v_n;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado / publicado / sin cambio / 40001 inventario_conteo_desactualizado / publicado 1' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.19 conteo: escribir lo contado, salida en medio, publicar, actualizar saldos y publicar → sin cambio / 40001 inventario_conteo_desactualizado / publicado con 2 hacia AJUSTE · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.20 Conteo positivo de un producto sin costo previo: sin costo en la
+  -- línea no se valora; con costo, C es el de la línea
+  v_d := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p4, 'c', 5)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select l.id into v_l from public.inventario_lineas l where l.documento_id = v_d;
+  insert into public.inventario_lineas_costos (linea_id, costo_unitario) values (v_l, 20);
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_costos k
+   where k.producto_id = v_p4 and k.cantidad = 5 and k.valor = 100 and k.costo_promedio = 20;
+  v := v || ' ' || v_n;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = '23514 inventario_sin_costo / publicado 1' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.20 conteo positivo sin costo previo, sin y con costo en la línea → 23514 inventario_sin_costo / publicado con C 20 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.21 Bodegas: archivar una con saldo positivo; crear una virtual o del
+  -- sistema (sin grant); renombrar o borrar PROVEEDOR como admin
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  v := '';
+  begin
+    update public.inventario_bodegas set archivado_en = now() where id = v_b1;
+    v := v || ' / cambió';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    insert into public.inventario_bodegas (codigo, nombre, tipo) values ('PRUEBA-RLS-BX', 'Prueba RLS virtual', 'proveedor');
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  begin
+    insert into public.inventario_bodegas (codigo, nombre, sistema) values ('PRUEBA-RLS-BY', 'Prueba RLS del sistema', true);
+    v := v || ' / entró';
+  exception when others then v := v || ' / ' || sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', v_ja, true);
+  set local role authenticated;
+  begin
+    update public.inventario_bodegas set nombre = 'Prueba RLS proveedores' where id = v_prov;
+    v := v || ' / cambió';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    delete from public.inventario_bodegas where id = v_prov;
+    v := v || ' / borró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v := substr(v, 4);
+  r := r || E'\n' || case when v = '23514 inventario_bodega_con_existencias / 42501 / 42501 / 23514 inventario_bodega_sistema / 23514 inventario_bodega_sistema' then 'OK      ' else 'FALLA   ' end || '22.21 archivar con saldo, crear virtual o del sistema, renombrar y borrar PROVEEDOR como admin → 23514 / 42501 ×2 / 23514 inventario_bodega_sistema ×2 · ' || v;
+
+  -- 22.22 Línea en un documento publicado por insert directo; costo de una
+  -- línea de salida
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    insert into public.inventario_lineas (documento_id, producto_id, cantidad) values (v_e1, v_p1, 1);
+    v := 'entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  v_sal := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1)));
+  select l.id into v_l from public.inventario_lineas l where l.documento_id = v_sal;
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    insert into public.inventario_lineas_costos (linea_id, costo_unitario) values (v_l, 1);
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  r := r || E'\n' || case when v = '42501 inventario_no_borrador / 23514 inventario_costo_tipo' then 'OK      ' else 'FALLA   ' end || '22.22 línea en un publicado y costo de una línea de salida → 42501 inventario_no_borrador / 23514 inventario_costo_tipo · ' || v;
+
+  -- 22.23 Módulo inactivo: el miembro con los cuatro permisos no lee ni
+  -- publica
+  update public.modulos_instalacion set activo = false where slug = 'inventario';
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    select count(*) into v_n from public.inventario_movimientos;
+    v := v_n || ' filas';
+  exception when others then v := sqlstate;
+  end;
+  reset role;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_sal);
+  update public.modulos_instalacion set activo = true where slug = 'inventario';
+  r := r || E'\n' || case when v = '0 filas / 42501 inventario_sin_permiso' then 'OK      ' else 'FALLA   ' end || '22.23 módulo inactivo: miembro con los cuatro permisos lee y publica → 0 filas / 42501 · ' || v;
+
+  -- 22.24 Anónimo: sin lectura de las diez tablas ni EXECUTE en las
+  -- funciones de la API (cuántos no dieron 42501)
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  set local role anon;
+  v_n := 0;
+  foreach v_tabla in array array['inventario_bodegas', 'inventario_lotes', 'inventario_documentos', 'inventario_lineas',
+                                 'inventario_lineas_costos', 'inventario_movimientos', 'inventario_movimientos_valor',
+                                 'inventario_saldos', 'inventario_costos', 'inventario_niveles'] loop
+    begin
+      execute format('select count(*) from public.%I', v_tabla);
+      v_n := v_n + 1;
+    exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+    end;
+  end loop;
+  begin
+    perform public.inventario_publicar(v_sal);
+    v_n := v_n + 1;
+  exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+  end;
+  begin
+    perform public.inventario_anular(v_sal, 'Prueba RLS anónimo');
+    v_n := v_n + 1;
+  exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+  end;
+  begin
+    perform public.inventario_saldos_buscar();
+    v_n := v_n + 1;
+  exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+  end;
+  begin
+    perform public.inventario_kardex(v_p1);
+    v_n := v_n + 1;
+  exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+  end;
+  begin
+    perform public.inventario_importar_conteo(v_sal, '[]'::jsonb, true);
+    v_n := v_n + 1;
+  exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  r := r || E'\n' || case when v_n = 0 then 'OK      ' else 'FALLA   ' end || '22.24 anon lee las diez tablas y ejecuta publicar, anular, saldos, kardex e importar → 0 sin 42501 · ' || v_n;
+
+  -- 22.25 Publicar un documento de 500 líneas (TOPE_LINEAS) como
+  -- authenticated: tiene que caber holgado en su statement_timeout
+  insert into public.inventario_documentos (tipo, bodega_id) values ('entrada', v_b1) returning id into v_d;
+  insert into public.inventario_lineas (documento_id, orden, producto_id, cantidad)
+  select v_d, g, v_pt, 1 from generate_series(1, 500) g;
+  insert into public.inventario_lineas_costos (linea_id, costo_unitario)
+  select l.id, 10 from public.inventario_lineas l where l.documento_id = v_d;
+  select coalesce((select substr(o, char_length('statement_timeout=') + 1)
+                     from pg_catalog.pg_roles x, unnest(x.rolconfig) o
+                    where x.rolname = 'authenticated' and o like 'statement_timeout=%'), 'sin tope')
+    into v_tope;
+  v_t0 := clock_timestamp();
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_ms := (extract(epoch from clock_timestamp() - v_t0) * 1000)::int;
+  select count(*) into v_n from public.inventario_movimientos m where m.documento_id = v_d;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado' and v_n = 500 and v_ms < 4000 and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.25 publicar 500 líneas como authenticated en menos de 4 s → publicado con 500 movimientos · ' || v || ' ' || v_n || ' en ' || v_ms || ' ms (statement_timeout de authenticated: ' || v_tope || ') · cuadre ' || v_cuadre;
+
+  -- 22.26 Importar saldos iniciales: simulado con tres filas (válida,
+  -- código inexistente y lote que falta) no escribe; real, una línea
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-edit');
+  v_ci := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, '[]'::jsonb);
+  v_j := jsonb_build_array(jsonb_build_object('fila', 1, 'codigo', 'prueba-rls-inv-1', 'cantidad', '4'),
+                           jsonb_build_object('fila', 2, 'codigo', 'PRUEBA-RLS-NO-EXISTE', 'cantidad', '1'),
+                           jsonb_build_object('fila', 3, 'codigo', 'PRUEBA-RLS-INV-L', 'cantidad', '1'));
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    v_res := public.inventario_importar_conteo(v_ci, v_j, true);
+    v := (v_res ->> 'crear') || ' / ' || (v_res ->> 'error');
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := rtrim(sqlstate || ' ' || w);
+  end;
+  select count(*) into v_n from public.inventario_lineas l where l.documento_id = v_ci;
+  v := v || ' / ' || v_n || ' líneas';
+  begin
+    v_res := public.inventario_importar_conteo(v_ci, v_j, false);
+    v := v || ' / ' || (v_res ->> 'crear');
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  select count(*) into v_n from public.inventario_lineas l
+   where l.documento_id = v_ci and l.creado_via = 'importacion' and l.producto_id = v_p1 and l.cantidad = 4;
+  v := v || ' / ' || v_n;
+  r := r || E'\n' || case when v = '1 / 2 / 0 líneas / 1 / 1' then 'OK      ' else 'FALLA   ' end || '22.26 importar conteo simulado con fila válida, código inexistente y lote que falta; luego real → 1 / 2 / 0 líneas / 1 / 1 importada · ' || v;
+
+  -- 22.27 inventario_aplicar como miembro con todos los permisos: sin
+  -- privilegio
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-cos');
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    perform public.inventario_aplicar(v_sal, false, null);
+    v := 'ejecutó';
+  exception when others then v := sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  r := r || E'\n' || case when v = '42501' then 'OK      ' else 'FALLA   ' end || '22.27 miembro con todos los permisos ejecuta inventario_aplicar → 42501 · ' || v;
+
+  -- 22.28 Con edit_inventario: borrar una línea con costo de un borrador y
+  -- el borrador con sus líneas y costos (en cascada, sin huérfanos)
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_p1, 'c', 1, 'costo', 5), jsonb_build_object('p', v_p1, 'c', 2, 'costo', 5)));
+  select array_agg(l.id order by l.orden) into v_lineas from public.inventario_lineas l where l.documento_id = v_d;
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-edit');
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    delete from public.inventario_lineas where id = v_lineas[1];
+    get diagnostics v_n = row_count;
+    v := v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := rtrim(sqlstate || ' ' || w);
+  end;
+  begin
+    delete from public.inventario_documentos where id = v_d;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  select count(*) into v_n from public.inventario_lineas l where l.id = any (v_lineas);
+  select count(*) into v_m from public.inventario_lineas_costos k where k.linea_id = any (v_lineas);
+  v := v || ' / ' || v_n || ' ' || v_m;
+  r := r || E'\n' || case when v = '1 filas / 1 filas / 0 0' then 'OK      ' else 'FALLA   ' end || '22.28 borrar una línea con costo y el borrador con líneas y costos → 1 filas / 1 filas / sin huérfanos · ' || v;
+
+  -- 22.29 Conteo con saldo 10: dos líneas del mismo producto con 6 y 4 (sin
+  -- movimiento), con 6 y 3 (1 hacia AJUSTE); serie contada en 0 (1 hacia
+  -- AJUSTE, lote en 0); serie en 0 + 1 en dos líneas (sin movimiento)
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-cos');
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_pc, 'c', 10, 'costo', 20)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_pc, 'c', 6), jsonb_build_object('p', v_pc, 'c', 4)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_movimientos m where m.documento_id = v_d;
+  v := v || ' ' || v_n;
+  v_d := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_pc, 'c', 6), jsonb_build_object('p', v_pc, 'c', 3)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_movimientos m
+   where m.documento_id = v_d and m.desde_id = v_b1 and m.hacia_id = v_aju and m.cantidad = 1;
+  v := v || ' ' || v_n;
+  v_d := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 0, 'lote', 'S1')));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_movimientos m
+   where m.documento_id = v_d and m.desde_id = v_b1 and m.hacia_id = v_aju and m.cantidad = 1;
+  select coalesce(sum(s.cantidad), 0) into v_x from public.inventario_saldos s where s.lote_id = v_lote;
+  v := v || ' ' || v_n || case when v_x = 0 then ' lote 0' else ' lote ' || v_x::text end;
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S3', 'costo', 50)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_ps, 'c', 0, 'lote', 'S3'), jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S3')));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  select count(*) into v_n from public.inventario_movimientos m where m.documento_id = v_d;
+  v := v || ' ' || v_n;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado / publicado 0 / publicado 1 / publicado 1 lote 0 / publicado / publicado 0' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.29 conteo de 6 + 4 y de 6 + 3 contra 10, serie contada en 0, serie en 0 + 1 → sin movimiento / 1 hacia AJUSTE / 1 y lote en 0 / sin movimiento · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.30 Huella del costo: costo por caja; quien no ve costos cambia la
+  -- unidad a und; publicar falla; con el costo escrito de nuevo, publica
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(
+           jsonb_build_object('p', v_p7, 'c', 1, 'u', 'prueba_rls_inv_caja', 'costo', 120)));
+  select l.id into v_l from public.inventario_lineas l where l.documento_id = v_d;
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-edit');
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    update public.inventario_lineas set unidad = 'und' where id = v_l;
+    get diagnostics v_n = row_count;
+    v := v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-cos');
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    update public.inventario_lineas_costos set costo_unitario = 10 where linea_id = v_l;
+    get diagnostics v_n = row_count;
+    v := v || ' / ' || v_n || ' filas';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+  end;
+  reset role;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = '1 filas / 23514 inventario_costo_desactualizado / 1 filas / publicado' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.30 costo por caja, unidad cambiada a und sin ver costos, publicar, reescribir el costo y publicar → 1 filas / 23514 inventario_costo_desactualizado / 1 filas / publicado · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.31 Archivados: borrador con un producto archivado después; con la
+  -- bodega archivada; salida, archivar el producto (saldo 0) y anularla: el
+  -- reverso entra y la comprobación 42 lo avisa; restaurado, una salida pasa
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p8, 'c', 1, 'costo', 5)));
+  update public.productos set archivado_en = now() where id = v_p8;
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b4, null, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'costo', 5)));
+  update public.inventario_bodegas set archivado_en = now() where id = v_b4;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p9, 'c', 2, 'costo', 10)));
+  v_d2 := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p9, 'c', 2)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d) || ' ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d2);
+  update public.productos set archivado_en = now() where id = v_p9;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_d2, 'Prueba RLS reverso a un archivado');
+  select count(*) into v_n from public.inventario_saldos s join public.productos p on p.id = s.producto_id
+   where s.cantidad <> 0 and p.archivado_en is not null and p.id = v_p9;
+  v := v || case when v_n > 0 then ' con aviso' else ' sin aviso' end;
+  update public.productos set archivado_en = null where id = v_p9;
+  v_d := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_p9, 'c', 2)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = '23514 inventario_producto_archivado / 23514 inventario_bodega_archivada / publicado publicado / anulado con aviso / publicado' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.31 producto archivado, bodega archivada, reverso a un archivado y salida tras restaurar → 23514 ×2 / anulado con aviso de la 42 / publicado · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.33 Serie que vuelve: entrada de S2 (A), salida (B), entrada (C);
+  -- anular B dejaría S2 dos veces
+  v_d := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S2', 'costo', 50)));
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_d2 := pg_temp.prueba_rls_inv_doc('salida', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S2')));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d2);
+  v_d3 := pg_temp.prueba_rls_inv_doc('entrada', v_b1, null, jsonb_build_array(jsonb_build_object('p', v_ps, 'c', 1, 'lote', 'S2', 'costo', 60)));
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d3);
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_d2, 'Prueba RLS serie que vuelve');
+  select coalesce(sum(s.cantidad), 0) into v_x
+    from public.inventario_saldos s join public.inventario_lotes l on l.id = s.lote_id
+   where l.producto_id = v_ps and l.codigo = 'S2';
+  v := v || case when v_x = 1 then ' total 1' else ' total ' || v_x::text end;
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = 'publicado / publicado / publicado / 23514 inventario_serie_repetida total 1' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.33 serie S2 entra, sale y vuelve a entrar; anular la salida → 23514 inventario_serie_repetida con S2 en 1 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.34 Conteo con líneas sin contar (Añadir productos con saldo): no se
+  -- publica; marcadas, sí
+  v_d := pg_temp.prueba_rls_inv_doc('conteo', v_b1, null, '[]'::jsonb);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  insert into public.inventario_lineas (documento_id, orden, producto_id, cantidad, contada) values (v_d, 1, v_pc, 9, false);
+  reset role;
+  v := pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  update public.inventario_lineas set contada = true where documento_id = v_d;
+  reset role;
+  v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_d);
+  v_cuadre := pg_temp.prueba_rls_inv_cuadre();
+  r := r || E'\n' || case when v = '23514 inventario_conteo_sin_contar / publicado' and v_cuadre = '0/0' then 'OK      ' else 'FALLA   ' end || '22.34 conteo con líneas sin contar y luego marcadas → 23514 inventario_conteo_sin_contar / publicado · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 22.35 Bajo el mínimo: un producto sin fila de saldo y uno agotado (saldo
+  -- 0) salen con cantidad 0 y nivel bajo
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-edit');
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    insert into public.inventario_niveles (producto_id, bodega_id, minimo) values (v_p6, v_b1, 5), (v_p9, v_b1, 5);
+    v := 'entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := rtrim(sqlstate || ' ' || w);
+  end;
+  select count(*) into v_n
+    from public.inventario_saldos_buscar(p_q => 'PRUEBA-RLS-INV', p_bodega => v_b1, p_nivel => 'bajo', p_limite => 200) x
+   where x.producto_id in (v_p6, v_p9) and x.cantidad = 0 and x.nivel = 'bajo';
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  v := v || ' / ' || v_n;
+  r := r || E'\n' || case when v = 'entró / 2' then 'OK      ' else 'FALLA   ' end || '22.35 mínimo 5 para uno sin saldo y uno agotado; saldos bajo el mínimo → entró / 2 con cantidad 0 y nivel bajo · ' || v;
+
+  -- 22.3 Con app_inventario sin edit_inventario: no crea documentos ni
+  -- niveles y no cambia bodegas ni vencimientos
+  if v_real_edit then
+    r := r || E'\nOMITIDO 22.3  solo app_inventario · la cuenta miembro ya tiene edit_inventario por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-ver');
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      insert into public.inventario_documentos (tipo, bodega_id) values ('entrada', v_b1);
+      v := 'entró';
+    exception when others then v := sqlstate;
+    end;
+    begin
+      update public.inventario_bodegas set nombre = 'Prueba RLS renombrada' where id = v_b1;
+      get diagnostics v_n = row_count;
+      v := v || ' / ' || v_n || ' filas';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    begin
+      insert into public.inventario_niveles (producto_id, bodega_id, minimo) values (v_p1, v_b1, 1);
+      v := v || ' / entró';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    begin
+      update public.inventario_lotes set vencimiento = v_hoy + 1 where producto_id = v_pl;
+      get diagnostics v_n = row_count;
+      v := v || ' / ' || v_n || ' filas';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    r := r || E'\n' || case when v = '42501 / 0 filas / 42501 / 0 filas' then 'OK      ' else 'FALLA   ' end || '22.3  con app_inventario: crea un documento, renombra una bodega, pone un nivel y cambia un vencimiento → 42501 / 0 filas / 42501 / 0 filas · ' || v;
+  end if;
+
+  -- 22.2 Con app_inventario sin ver_costos: lee saldos, documentos y
+  -- movimientos; nada de las tres tablas de costo, tampoco con filtros y
+  -- agregados; kardex y saldos (con y sin nivel) con el costo nulo
+  if v_real_cos then
+    r := r || E'\nOMITIDO 22.2  lectura sin ver_costos · la cuenta miembro ya tiene ver_costos por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_inv_rol(v_miembro, 'prueba-rls-inv-ver');
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    v := case when (select count(*) from public.inventario_saldos) > 0 and (select count(*) from public.inventario_documentos) > 0
+                   and (select count(*) from public.inventario_movimientos) > 0 then 'lee ×3' else 'no lee' end;
+    select (select count(*) from public.inventario_costos) + (select count(*) from public.inventario_movimientos_valor)
+         + (select count(*) from public.inventario_lineas_costos)
+         + (select count(*) from public.inventario_costos k where k.valor > 0)
+         + (select count(*) from public.inventario_costos k where k.costo_promedio is not null)
+         + (select count(*) from public.inventario_movimientos_valor mv where mv.valor > 0)
+      into v_n;
+    v := v || ' / ' || v_n || case when (select sum(k.valor) from public.inventario_costos k) is null
+                                     and (select sum(mv.valor) from public.inventario_movimientos_valor mv) is null
+                                   then ' nulos' else ' con valor' end;
+    select count(*), count(*) filter (where x.costo_unitario is not null or x.valor is not null
+                                         or x.costo_promedio_despues is not null or x.moneda is not null)
+      into v_n, v_m from public.inventario_kardex(v_p1) x;
+    v := v || ' / kardex ' || case when v_n > 0 and v_m = 0 then 'sin costo' else v_n || ' ' || v_m end;
+    select count(*), count(*) filter (where x.costo_promedio is not null or x.valor is not null or x.moneda is not null)
+      into v_n, v_m from public.inventario_saldos_buscar(p_q => 'PRUEBA-RLS-INV', p_limite => 200) x;
+    v := v || ' / saldos ' || case when v_n > 0 and v_m = 0 then 'sin costo' else v_n || ' ' || v_m end;
+    select count(*), count(*) filter (where x.costo_promedio is not null or x.valor is not null or x.moneda is not null)
+      into v_n, v_m from public.inventario_saldos_buscar(p_q => 'PRUEBA-RLS-INV', p_nivel => 'bajo', p_limite => 200) x;
+    v := v || ' / niveles ' || case when v_n > 0 and v_m = 0 then 'sin costo' else v_n || ' ' || v_m end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    r := r || E'\n' || case when v = 'lee ×3 / 0 nulos / kardex sin costo / saldos sin costo / niveles sin costo' then 'OK      ' else 'FALLA   ' end || '22.2  con app_inventario sin ver_costos: saldos, documentos y movimientos; costos con filtros y agregados; kardex y saldos → lee ×3 / 0 nulos / sin costo ×3 · ' || v;
+  end if;
+
+  -- 22.1 Solo miembro (sin roles de prueba), con el módulo activo y filas en
+  -- todo: no lee las diez tablas, no crea, no publica, no anula ni importa
+  if v_real_ver then
+    r := r || E'\nOMITIDO 22.1  solo miembro · la cuenta miembro ya ve Existencias por un rol de la instalación';
+  else
+    perform pg_temp.prueba_rls_inv_rol(v_miembro, null);
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    v_n := 0;
+    foreach v_tabla in array array['inventario_bodegas', 'inventario_lotes', 'inventario_documentos', 'inventario_lineas',
+                                   'inventario_lineas_costos', 'inventario_movimientos', 'inventario_movimientos_valor',
+                                   'inventario_saldos', 'inventario_costos', 'inventario_niveles'] loop
+      execute format('select count(*) from public.%I', v_tabla) into v_k;
+      v_n := v_n + v_k;
+    end loop;
+    v := v_n || ' filas';
+    begin
+      insert into public.inventario_documentos (tipo, bodega_id) values ('entrada', v_b1);
+      v := v || ' / entró';
+    exception when others then v := v || ' / ' || sqlstate;
+    end;
+    reset role;
+    v := v || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'publicar', v_sal)
+           || ' / ' || pg_temp.prueba_rls_inv_como(v_jm, 'anular', v_e2, 'Prueba RLS sin permiso');
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      perform public.inventario_importar_conteo(v_ci, '[]'::jsonb, true);
+      v := v || ' / importó';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || rtrim(sqlstate || ' ' || w);
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    select count(*) into v_n from public.inventario_documentos d
+     where (d.id = v_sal and d.estado = 'borrador') or (d.id = v_e2 and d.estado = 'publicado');
+    r := r || E'\n' || case when v = '0 filas / 42501 / 42501 inventario_sin_permiso / 42501 inventario_sin_permiso / 42501 inventario_importar' and v_n = 2 then 'OK      ' else 'FALLA   ' end || '22.1  solo miembro lee las diez tablas, crea, publica, anula e importa → 0 filas / 42501 ×4 y nada cambia · ' || v || ' / ' || v_n;
+  end if;
+
+  perform pg_temp.prueba_rls_inv_rol(v_miembro, null);
   perform set_config('request.jwt.claims', '', true);
   perform set_config('rls.res', current_setting('rls.res') || r, true);
 end $$;

@@ -33,6 +33,10 @@ const EXENTAS: Record<string, string> = {
   crm_accesos_salud: 'registro de accesos inmutable: lo escriben las funciones de salud',
   productos_cambios: 'historial inmutable: solo lo escribe productos_registrar_cambio, con autor_id y created_at propios',
   productos_lineas: 'registro interno: solo lo escribe productos_aplicar_linea, que ejecuta el dueño',
+  inventario_movimientos: 'libro de solo inserción: solo lo escribe inventario_aplicar, con autor_id y created_at propios',
+  inventario_movimientos_valor: 'libro de solo inserción: solo lo escribe inventario_aplicar, con autor_id y created_at propios',
+  inventario_saldos: 'estado derivado del libro: solo lo escribe inventario_aplicar',
+  inventario_costos: 'estado derivado del libro: solo lo escribe inventario_aplicar',
 }
 
 // Columnas del contrato que una tabla omite (contrato_aplicar(tabla, sin))
@@ -43,6 +47,21 @@ const PARCIALES: Record<string, Record<string, string>> = {
   },
   productos_conversiones: {
     archivado_en: 'una conversión se quita, no se archiva: las líneas que la usaron guardan su propio factor',
+  },
+  inventario_documentos: {
+    archivado_en: 'un documento no se archiva: se borra en borrador o se anula con su reverso',
+  },
+  inventario_lineas: {
+    archivado_en: 'una línea se quita de su borrador, no se archiva; la de un publicado no cambia',
+  },
+  inventario_lineas_costos: {
+    archivado_en: 'el costo de una línea se quita con ella o se reescribe, no se archiva',
+  },
+  inventario_lotes: {
+    archivado_en: 'un lote no se archiva: se agota; lo crea la publicación y lo nombran los movimientos',
+  },
+  inventario_niveles: {
+    archivado_en: 'un nivel se quita, no se archiva: solo marca la lista de saldos',
   },
 }
 

@@ -22,6 +22,8 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.13b — Seguridad: correcciones de la revisión del tope de actividad y de la revisión diaria de seguridad.
 - 0.7.14 — Documentación interna del proyecto.
 - 0.7.15 — CRM e Inventario: si se pierde la conexión justo al crear una cuenta, un contacto, una actividad o un producto y se pulsa «Guardar» otra vez, ya no se crea un segundo registro igual: se recupera el que ya se había guardado. Si entre un intento y otro cambiaron los datos, avisa y ofrece abrir el registro guardado sin descartar lo escrito.
+- 0.7.16 — Documentación interna del proyecto.
+- 0.7.17 — Existencias y núcleo: la base del módulo de existencias, todavía sin pantallas ni activación. Bodegas, lotes con vencimiento y series, documentos de entrada, salida, traslado y ajuste por conteo con numeración y estados, libro de movimientos que no se edita (un error se corrige anulando, que deja el movimiento contrario), saldos por producto, bodega y lote, costo promedio por producto visible solo con permiso, mínimos y máximos por bodega. La instalación puede fijar una fecha de cierre: ningún documento con fecha anterior se publica ni se anula, tampoco por un administrador; solo un administrador mueve la fecha y reabrir un periodo exige un motivo que queda en el historial.
 
 ## 0.2 — CRM nativo (2026-11-09)
 

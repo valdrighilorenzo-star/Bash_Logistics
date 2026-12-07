@@ -22,7 +22,7 @@ Estado: `disponible` se puede activar con `tools/instalar/modulos.mjs --activar`
 | gerencia | Gerencia | planeado | /gerencia | proyectos | — | facturacion | — | app_gerencia, view_billing | 26-gerencia.sql |
 | licitaciones | Licitaciones | planeado | /licitaciones | — | proyectos | licitaciones | fuentes | app_licitaciones, edit_tender_offers, delete_tender_offers | 27-licitaciones.sql |
 | sitio-web | Sitio web | planeado | /sitio-web | — | — | — | — | app_sitio-web, manage_blog, manage_projects, manage_brands, manage_notice, manage_leads, view_analytics | 28-sitio-web.sql |
-| inventario | Existencias | planeado | /inventario | productos | compras, ventas | — | — | app_inventario | — |
+| inventario | Existencias | planeado | /inventario | productos | compras, ventas | — | — | app_inventario, edit_inventario, publicar_inventario, ver_costos | 24-inventario.sql |
 | compras | Compras | planeado | /compras | productos, crm | inventario | — | — | app_compras | — |
 | ventas | Ventas | planeado | /ventas | productos, crm | cotizador, inventario | — | — | app_ventas | — |
 | facturacion | Facturación | planeado | /facturacion | productos, crm | ventas, compras | facturacion | — | app_facturacion | — |

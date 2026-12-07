@@ -5,10 +5,12 @@
 -- instalación. Las comprobaciones que leen las filas de modulos_instalacion
 -- contra el registro src/lib/modulos.ts (slugs, límites, dependencias) las
 -- hace aplicar.mjs después de esta consulta (comprobarModulos, números 9 a
--- 11; las de aquí siguen con la 12 a la 28), porque una consulta suelta no
+-- 11; las de aquí siguen con la 12 a la 42), porque una consulta suelta no
 -- puede nombrar una tabla que quizá no existe todavía. Las de Productos (19
 -- a 26) salen OMITIDO si el módulo no está instalado y leen sus datos con
--- query_to_xml y consultas fijas, como la 18.
+-- query_to_xml y consultas fijas, como la 18; la 29 (fecha de bloqueo), si
+-- falta 09d-bloqueo.sql, y las de Existencias (30 a 42), si el módulo no
+-- está instalado, con el mismo método.
 with
 tablas as (
   select c.oid, c.relname, c.relrowsecurity
@@ -59,7 +61,7 @@ aplicados as (
 -- Tablas del núcleo (00 a 09): siempre activas, sin política modulo_*.
 nucleo as (
   select unnest(array['roles', 'profiles', 'user_roles', 'connectors', 'security_settings',
-                      'api_rate_limits', 'audit_log', 'instalacion', 'modulos_instalacion',
+                      'api_rate_limits', 'audit_log', 'instalacion', 'modulos_instalacion', 'bloqueos',
                       'push_subscriptions', 'user_notifications', 'portal_widgets', 'portal_uso',
                       'ai_usage', 'series', 'estados_entidades', 'estados',
                       'estados_transiciones']) as relname
@@ -352,8 +354,20 @@ productos_22 as (
              and k.confrelid in (to_regclass('public.productos'), to_regclass('public.productos_unidades'),
                                  to_regclass('public.productos_impuestos'))))
 ),
--- 24: toda tabla con llave hacia productos(id), salvo las conversiones,
--- registrada, con productos_linea_preparar activo y con índice sobre producto_id
+-- NO_LINEAS (docs/modulos/inventario.md, 2.12): tablas con llave hacia
+-- productos(id) que no son líneas. Guardan la cantidad en unidad base y
+-- nacen de una línea registrada (inventario_lineas) o de la publicación;
+-- no copian nombre ni rechazan un producto archivado (un reverso tiene que
+-- poder escribirse). Lista cerrada: esquema.test.ts la compara con la suya.
+-- El bloque final de 22-catalogo.sql no la tiene: no se reejecuta tras
+-- 24-inventario.sql
+no_lineas as (
+  select x.tabla from (values ('inventario_lotes'), ('inventario_movimientos'), ('inventario_saldos'),
+                              ('inventario_costos'), ('inventario_niveles')) as x(tabla)
+),
+-- 24: toda tabla con llave hacia productos(id), salvo las conversiones y
+-- las de no_lineas, registrada, con productos_linea_preparar activo y con
+-- índice sobre producto_id
 productos_24 as (
   select r.tabla::regclass::text || case when not r.registrada then ' sin registrar en productos_lineas'
                                          when not r.con_trigger then ' sin productos_linea_preparar'
@@ -368,6 +382,7 @@ productos_24 as (
     from (select k.conrelid as tabla from pg_constraint k
           where k.contype = 'f' and k.confrelid = to_regclass('public.productos')
             and k.conrelid is distinct from to_regclass('public.productos_conversiones')
+            and not exists (select 1 from no_lineas nl where to_regclass('public.' || nl.tabla) = k.conrelid)
           union
           select l::oid from unnest((select lineas from productos_datos)) as l) t
   ) r
@@ -415,6 +430,316 @@ homonimas_28 as (
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname <> 'public'
     and p.proname in ('aplicar_transicion', 'crm_exportar', 'productos_importar')
+),
+-- 29: fecha de bloqueo (09d-bloqueo.sql): historial que la API solo lee e
+-- inserta por columna (authenticated), con RLS y exigir_mfa, su sello y sus
+-- dos funciones invoker; bloqueo_exigir volatile con el bloqueo asesor
+-- compartido y el sello con el exclusivo y clock_timestamp(). Este archivo
+-- es de solo lectura y no nombra los privilegios de escritura: se comparan
+-- con los de lectura
+hay_bloqueos as (
+  select to_regclass('public.bloqueos') is not null as existe
+),
+bloqueo_29 as (
+  select 'bloqueos: ' || lower(g.privilege_type) || ' para ' || g.grantee as motivo
+  from information_schema.role_table_grants g
+  where g.table_schema = 'public' and g.table_name = 'bloqueos'
+    and g.grantee in ('anon', 'authenticated', 'service_role') and g.privilege_type not in ('SELECT', 'REFERENCES', 'TRIGGER')
+  union all
+  select distinct 'bloqueos.' || k.column_name || ': ' || lower(k.privilege_type) || ' para ' || k.grantee
+  from information_schema.column_privileges k
+  where k.table_schema = 'public' and k.table_name = 'bloqueos'
+    and k.grantee in ('anon', 'service_role') and k.privilege_type not in ('SELECT', 'REFERENCES')
+  union all
+  -- authenticated escribe por columna una sola clase de privilegio (el alta)
+  select 'bloqueos: authenticated escribe por columna con más de un privilegio'
+  where (select count(distinct k.privilege_type) from information_schema.column_privileges k
+          where k.table_schema = 'public' and k.table_name = 'bloqueos' and k.grantee = 'authenticated'
+            and k.privilege_type not in ('SELECT', 'REFERENCES')) > 1
+  union all
+  select 'bloqueos sin RLS o sin exigir_mfa'
+  where (select existe from hay_bloqueos)
+    and (not coalesce((select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.bloqueos')), false)
+         or not exists (select 1 from pg_policies p
+                         where p.schemaname = 'public' and p.tablename = 'bloqueos'
+                           and p.policyname = 'exigir_mfa' and p.permissive = 'RESTRICTIVE'))
+  union all
+  select 'falta bloqueos_sellar o está desactivado'
+  where (select existe from hay_bloqueos)
+    and not exists (select 1 from pg_trigger g
+                     where g.tgrelid = to_regclass('public.bloqueos') and g.tgname = 'bloqueos_sellar'
+                       and not g.tgisinternal and g.tgenabled <> 'D')
+  union all
+  select x.firma || ' falta, es security definer o no tiene search_path'
+  from unnest(array['public.bloqueo_fecha(text)', 'public.bloqueo_exigir(date,text)']) as x(firma)
+  left join pg_proc p on p.oid = to_regprocedure(x.firma)
+  where p.oid is null or p.prosecdef or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%')
+  union all
+  select 'bloqueo_exigir no es volatile o no toma pg_advisory_xact_lock_shared('
+  from pg_proc p
+  where p.oid = to_regprocedure('public.bloqueo_exigir(date,text)')
+    and (p.provolatile <> 'v' or position('pg_advisory_xact_lock_shared(' in p.prosrc) = 0)
+  union all
+  select 'bloqueos_sellar no toma pg_advisory_xact_lock( o no sella con clock_timestamp()'
+  from pg_proc p
+  where p.oid = to_regprocedure('public.bloqueos_sellar()')
+    and (position('pg_advisory_xact_lock(' in p.prosrc) = 0 or position('clock_timestamp()' in p.prosrc) = 0)
+  union all
+  select x.firma || ' ejecutable por anon'
+  from unnest(array['public.bloqueo_fecha(text)', 'public.bloqueo_exigir(date,text)']) as x(firma)
+  where (select hay_anon from roles) and has_function_privilege('anon', to_regprocedure(x.firma), 'execute')
+),
+-- Existencias (24-inventario.sql): solo si está instalado. Los datos se
+-- leen con query_to_xml y consultas fijas, como los de Productos
+hay_inventario as (
+  select to_regclass('public.inventario_movimientos') is not null as existe
+),
+inventario_datos as (
+  select
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/t/text()', query_to_xml(
+           'select string_agg(s.clave || '':'' || s.categoria || '':'' || s.inicial::text, '','' order by s.clave) as t
+              from public.estados s where s.entidad = ''inventario_documento''',
+           false, false, '')))[1]::text end as estados,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/t/text()', query_to_xml(
+           'select string_agg(t.desde || ''>'' || t.hacia || '':'' || t.permiso, '','' order by t.desde) as t
+              from public.estados_transiciones t where t.entidad = ''inventario_documento''',
+           false, false, '')))[1]::text end as transiciones,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n from public.estados_entidades e
+             where e.entidad = ''inventario_documento'' and e.tabla = ''public.inventario_documentos''::regclass',
+           false, false, '')))[1]::text::int end as entidad,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n from public.series s
+             where s.clave in (''inventario_entrada'', ''inventario_salida'', ''inventario_traslado'', ''inventario_conteo'')
+               and s.modo = ''con_huecos'' and s.reinicio = ''nunca''',
+           false, false, '')))[1]::text::int end as series,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/t/text()', query_to_xml(
+           'select string_agg(b.codigo || '':'' || b.tipo || case when b.archivado_en is not null then '':archivada'' else '''' end,
+                              '','' order by b.codigo) as t
+              from public.inventario_bodegas b where b.sistema or b.tipo <> ''interna''',
+           false, false, '')))[1]::text end as virtuales,
+    -- 36: saldos contra la suma del libro por clave de bodega interna; full
+    -- outer join con coalesce: una clave con fila en un solo lado también
+    -- cuenta (el lote nulo se iguala con un uuid fijo: un full join necesita
+    -- una igualdad simple)
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n
+              from public.inventario_saldos s
+              full outer join (
+                select x.producto_id, x.bodega_id, x.lote_id, sum(x.q) as q
+                  from (select m.producto_id, m.hacia_id as bodega_id, m.lote_id, m.cantidad as q from public.inventario_movimientos m
+                        union all
+                        select m.producto_id, m.desde_id, m.lote_id, -m.cantidad from public.inventario_movimientos m) x
+                  join public.inventario_bodegas b on b.id = x.bodega_id and b.tipo = ''interna''
+                 group by x.producto_id, x.bodega_id, x.lote_id) l
+                on l.producto_id = s.producto_id and l.bodega_id = s.bodega_id
+               and coalesce(l.lote_id, ''00000000-0000-0000-0000-000000000000''::uuid)
+                 = coalesce(s.lote_id, ''00000000-0000-0000-0000-000000000000''::uuid)
+             where coalesce(s.cantidad, 0) <> coalesce(l.q, 0)',
+           false, false, '')))[1]::text::int end as libro,
+    -- 37: costos contra la suma de los saldos por producto; con Q = 0, V = 0
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n
+              from public.inventario_costos c
+              full outer join (select s.producto_id, sum(s.cantidad) as q from public.inventario_saldos s group by s.producto_id) s
+                on s.producto_id = c.producto_id
+             where coalesce(c.cantidad, 0) <> coalesce(s.q, 0) or (coalesce(c.cantidad, 0) = 0 and coalesce(c.valor, 0) <> 0)',
+           false, false, '')))[1]::text::int end as costos,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select (select count(*) from public.inventario_saldos s where s.cantidad < 0 and s.lote_id is not null)
+                 + (select count(*) from (select s.lote_id from public.inventario_saldos s
+                                            join public.inventario_lotes l on l.id = s.lote_id
+                                            join public.productos p on p.id = l.producto_id and p.seguimiento = ''serie''
+                                           group by s.lote_id having sum(s.cantidad) not in (0, 1)) x) as n',
+           false, false, '')))[1]::text::int end as negativas_lote,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n from public.inventario_saldos s where s.cantidad < 0 and s.lote_id is null',
+           false, false, '')))[1]::text::int end as negativas,
+    -- 39: la fecha de bloqueo vigente en el created_at de cada movimiento
+    case when not (select existe from hay_inventario) or not (select existe from hay_bloqueos) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n from public.inventario_movimientos m
+             where m.fecha <= (select b.fecha from public.bloqueos b
+                                where b.ambito = ''global'' and b.created_at < m.created_at
+                                order by b.created_at desc, b.id desc limit 1)',
+           false, false, '')))[1]::text::int end as cerrados,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/n/text()', query_to_xml(
+           'select count(*) as n from public.inventario_costos c, public.instalacion i
+             where i.id = 1 and c.valor_moneda <> i.moneda_base',
+           false, false, '')))[1]::text::int end as otra_moneda,
+    case when not (select existe from hay_inventario) then null
+         else (xpath('/table/row/t/text()', query_to_xml(
+           'select string_agg(y.x, '', '' order by y.x) as t
+              from (select distinct ''producto '' || p.codigo as x
+                      from public.inventario_saldos s join public.productos p on p.id = s.producto_id
+                     where s.cantidad <> 0 and p.archivado_en is not null
+                    union
+                    select distinct ''bodega '' || b.codigo
+                      from public.inventario_saldos s join public.inventario_bodegas b on b.id = s.bodega_id
+                     where s.cantidad <> 0 and b.archivado_en is not null) y',
+           false, false, '')))[1]::text end as archivados
+),
+-- 30: las únicas definer inventario_% son las tres previstas, todas con
+-- search_path y sin anon; inventario_aplicar y los triggers solo del
+-- dueño; series_siguiente sin authenticated; publicar y anular comprueban
+-- permiso, segundo factor y módulo; inventario_aplicar exige la fecha de
+-- bloqueo
+inventario_30 as (
+  select 'security definer inventario_%: ' || coalesce(d.lista, 'ninguna') as motivo
+  from (select string_agg(p.proname, ', ' order by p.proname) as lista
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname like 'inventario\_%' and p.prosecdef) d
+  where d.lista is distinct from 'inventario_anular, inventario_producto_validar, inventario_publicar'
+  union all
+  select p.oid::regprocedure::text || ' sin search_path'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'inventario\_%'
+    and not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%')
+  union all
+  select p.oid::regprocedure::text || ' ejecutable por anon'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'inventario\_%'
+    and (select hay_anon from roles) and has_function_privilege('anon', p.oid, 'execute')
+  union all
+  select x.firma || ' ejecutable por ' || r.rol
+  from unnest(array['public.inventario_aplicar(uuid,boolean,text)', 'public.inventario_bodegas_validar()',
+                    'public.inventario_documentos_validar()', 'public.inventario_linea_validar()',
+                    'public.inventario_linea_costo_validar()', 'public.inventario_niveles_validar()',
+                    'public.inventario_libro_inmutable()', 'public.inventario_producto_validar()']) as x(firma)
+  cross join unnest(array['authenticated', 'service_role']) as r(rol)
+  where has_function_privilege(r.rol, to_regprocedure(x.firma), 'execute')
+  union all
+  select 'series_siguiente ejecutable por authenticated'
+  where has_function_privilege('authenticated', to_regprocedure('public.series_siguiente(text,date)'), 'execute')
+  union all
+  select x.firma || ' no nombra ' || g.guarda
+  from unnest(array['public.inventario_publicar(uuid)', 'public.inventario_anular(uuid,text)']) as x(firma)
+  cross join unnest(array['has_perm(''publicar_inventario'')', 'mfa_ok()', 'has_modulo(''inventario'')']) as g(guarda)
+  left join pg_proc p on p.oid = to_regprocedure(x.firma)
+  where p.oid is null or position(g.guarda in p.prosrc) = 0
+  union all
+  select 'inventario_aplicar no nombra bloqueo_exigir('
+  from pg_proc p
+  where p.oid = to_regprocedure('public.inventario_aplicar(uuid,boolean,text)') and position('bloqueo_exigir(' in p.prosrc) = 0
+),
+-- 31: libro, valor, saldos y costos sin escritura para la API (tampoco la
+-- service role); de los lotes solo se escribe el vencimiento; el estado, el
+-- número, el origen y lo de publicar y anular no los escribe la API, y el
+-- tipo solo al crear; libro inmutable. Como en la 29, los privilegios de
+-- escritura se reconocen por no ser de lectura
+inventario_31 as (
+  select g.table_name || ': ' || lower(g.privilege_type) || ' para ' || g.grantee as motivo
+  from (select t.table_name, t.privilege_type, t.grantee from information_schema.role_table_grants t
+         where t.table_schema = 'public'
+           and t.table_name in ('inventario_movimientos', 'inventario_movimientos_valor', 'inventario_saldos',
+                                'inventario_costos', 'inventario_lotes')
+        union
+        select k.table_name, k.privilege_type, k.grantee from information_schema.column_privileges k
+         where k.table_schema = 'public'
+           and k.table_name in ('inventario_movimientos', 'inventario_movimientos_valor', 'inventario_saldos', 'inventario_costos')) g
+  where g.grantee in ('anon', 'authenticated', 'service_role')
+    and g.privilege_type not in ('SELECT', 'REFERENCES', 'TRIGGER')
+  union all
+  select distinct 'inventario_lotes.' || k.column_name || ': ' || lower(k.privilege_type) || ' para ' || k.grantee
+  from information_schema.column_privileges k
+  where k.table_schema = 'public' and k.table_name = 'inventario_lotes'
+    and k.grantee in ('anon', 'authenticated', 'service_role') and k.privilege_type not in ('SELECT', 'REFERENCES')
+    and not (k.grantee = 'authenticated' and k.column_name = 'vencimiento')
+  union all
+  select distinct 'inventario_documentos.' || k.column_name || ': ' || lower(k.privilege_type) || ' para ' || k.grantee
+  from information_schema.column_privileges k
+  where k.table_schema = 'public' and k.table_name = 'inventario_documentos'
+    and k.grantee in ('anon', 'authenticated') and k.privilege_type not in ('SELECT', 'REFERENCES')
+    and k.column_name in ('estado', 'numero', 'origen', 'origen_id', 'publicado_en', 'publicado_por',
+                          'anulado_en', 'anulado_por', 'anulacion_motivo')
+  union all
+  -- tipo: authenticated lo escribe al crear y con nada más
+  select 'inventario_documentos.tipo: authenticated lo escribe con más de un privilegio'
+  where (select count(distinct k.privilege_type) from information_schema.column_privileges k
+          where k.table_schema = 'public' and k.table_name = 'inventario_documentos' and k.column_name = 'tipo'
+            and k.grantee = 'authenticated' and k.privilege_type not in ('SELECT', 'REFERENCES')) > 1
+  union all
+  select 'falta o está desactivado inventario_libro_inmutable en ' || t.tabla
+  from unnest(array['inventario_movimientos', 'inventario_movimientos_valor']) as t(tabla)
+  where not exists (select 1 from pg_trigger g
+                    where g.tgrelid = to_regclass('public.' || t.tabla) and g.tgname = 'inventario_libro_inmutable'
+                      and not g.tgisinternal and g.tgenabled <> 'D')
+),
+-- 32: el costo solo con ver_costos: una sola política permisiva de lectura
+-- en cada tabla de costo, y nombra has_perm('ver_costos')
+inventario_32 as (
+  select t.tabla || ' sin la lectura limitada a ver_costos' as motivo
+  from unnest(array['inventario_costos', 'inventario_movimientos_valor', 'inventario_lineas_costos']) as t(tabla)
+  where (select count(*) from pg_policies p
+          where p.schemaname = 'public' and p.tablename = t.tabla and p.permissive = 'PERMISSIVE' and p.cmd in ('SELECT', 'ALL')) <> 1
+     or not exists (select 1 from pg_policies p
+                     where p.schemaname = 'public' and p.tablename = t.tabla and p.permissive = 'PERMISSIVE' and p.cmd = 'SELECT'
+                       and position('has_perm(''ver_costos''' in p.qual) > 0)
+),
+-- 33: llaves de Existencias en on delete restrict, salvo las dos cascadas
+-- documentadas (líneas de un documento, costo de una línea)
+inventario_33 as (
+  select k.conrelid::regclass::text || '.' || k.conname as motivo
+  from pg_constraint k
+  join pg_class c on c.oid = k.conrelid
+  join pg_namespace n on n.oid = c.relnamespace
+  where k.contype = 'f' and n.nspname = 'public' and c.relname like 'inventario\_%'
+    and k.confrelid in (to_regclass('public.productos'), to_regclass('public.inventario_bodegas'), to_regclass('public.inventario_lotes'),
+                        to_regclass('public.inventario_documentos'), to_regclass('public.inventario_lineas'),
+                        to_regclass('public.inventario_movimientos'))
+    and k.confdeltype::text <> case when k.conname in ('inventario_lineas_documento_id_fkey', 'inventario_lineas_costos_linea_id_fkey')
+                                    then 'c' else 'r' end
+),
+-- 34: la entidad, sus tres estados con categoría, sus dos transiciones con
+-- publicar_inventario, su guarda y las cuatro series con huecos
+inventario_34 as (
+  select 'la entidad inventario_documento no apunta a inventario_documentos' as motivo
+  where (select entidad from inventario_datos) is distinct from 1
+  union all
+  select 'estados: ' || coalesce((select estados from inventario_datos), 'ninguno')
+  where (select estados from inventario_datos) is distinct from 'anulado:anulado:false,borrador:borrador:true,publicado:hecho:false'
+  union all
+  select 'transiciones: ' || coalesce((select transiciones from inventario_datos), 'ninguna')
+  where (select transiciones from inventario_datos)
+        is distinct from 'borrador>publicado:publicar_inventario,publicado>anulado:publicar_inventario'
+  union all
+  select 'falta zy_estados_guardia en inventario_documentos'
+  where not exists (select 1 from pg_trigger g
+                    where g.tgrelid = to_regclass('public.inventario_documentos') and g.tgname = 'zy_estados_guardia'
+                      and not g.tgisinternal and g.tgenabled <> 'D')
+  union all
+  select (select series from inventario_datos)::text || ' de 4 series inventario_* con huecos y sin reinicio'
+  where (select series from inventario_datos) is distinct from 4
+),
+-- 40: guardas de concurrencia en el código, porque una carrera no se
+-- provoca en una sola sesión. Los textos con «for» y el bloqueo exclusivo
+-- se arman por partes: este archivo de solo lectura no lleva las palabras
+-- de escritura (aplicar.test.mjs)
+inventario_40 as (
+  select 'inventario_aplicar sin ' || x.guarda as motivo
+  from unnest(array['order by c.producto_id for ' || 'up' || 'date', 'order by l.orden, l.id for ' || 'up' || 'date',
+                    'lock_not_available or deadlock_detected']) as x(guarda)
+  left join pg_proc p on p.oid = to_regprocedure('public.inventario_aplicar(uuid,boolean,text)')
+  where p.oid is null or position(x.guarda in p.prosrc) = 0
+  union all
+  select 'inventario_aplicar sin for share sobre productos y bodegas'
+  from pg_proc p
+  where p.oid = to_regprocedure('public.inventario_aplicar(uuid,boolean,text)')
+    and (char_length(p.prosrc) - char_length(replace(p.prosrc, 'for share', ''))) / char_length('for share') < 2
+  union all
+  select 'inventario_linea_validar no lee el documento for share'
+  where not exists (select 1 from pg_proc p
+                    where p.oid = to_regprocedure('public.inventario_linea_validar()') and position('for share' in p.prosrc) > 0)
 )
 select orden, comprobacion, estado, detalle from (
   select 1 as orden,
@@ -621,5 +946,128 @@ select orden, comprobacion, estado, detalle from (
     'funciones exentas del freno de la auditoría sin homónimas fuera de public',
     case when (select count(*) from homonimas_28) = 0 then 'OK' else 'DIFIERE' end,
     coalesce((select string_agg(motivo, ', ' order by motivo) from homonimas_28), '')
+  union all
+  select 29,
+    'fecha de bloqueo: historial que la API no cambia ni borra, sello con bloqueo exclusivo y bloqueo_exigir volatile con el compartido',
+    case when not (select existe from hay_bloqueos) then 'OMITIDO'
+         when (select count(*) from bloqueo_29) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_bloqueos) then '09d-bloqueo.sql no está aplicado'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from bloqueo_29), '') end
+  union all
+  select 30,
+    'existencias: tres security definer, triggers e inventario_aplicar solo del dueño, publicar y anular con permiso, segundo factor y módulo',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select count(*) from inventario_30) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from inventario_30), '') end
+  union all
+  select 31,
+    'existencias: libro, saldos, costos y lotes cerrados a la API y libro inmutable',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select count(*) from inventario_31) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from inventario_31), '') end
+  union all
+  select 32,
+    'existencias: el costo solo se lee con ver_costos',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select count(*) from inventario_32) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from inventario_32), '') end
+  union all
+  select 33,
+    'existencias: llaves con borrado restringido (restrict) salvo las dos cascadas documentadas',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select count(*) from inventario_33) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from inventario_33), '') end
+  union all
+  select 34,
+    'existencias: estados, transiciones, guarda y series del documento',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select count(*) from inventario_34) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from inventario_34), '') end
+  union all
+  select 35,
+    'existencias: exactamente las tres ubicaciones virtuales del sistema, activas',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select virtuales from inventario_datos) is not distinct from 'AJUSTE:ajuste,CLIENTE:cliente,PROVEEDOR:proveedor' then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when (select virtuales from inventario_datos) is not distinct from 'AJUSTE:ajuste,CLIENTE:cliente,PROVEEDOR:proveedor' then ''
+         else 'del sistema o virtuales: ' || coalesce((select virtuales from inventario_datos), 'ninguna') end
+  union all
+  select 36,
+    'existencias: saldos iguales a la suma del libro por producto, bodega y lote',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select libro from inventario_datos) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when (select libro from inventario_datos) = 0 then ''
+         else (select libro from inventario_datos)::text || ' clave(s) con el saldo distinto del libro' end
+  union all
+  select 37,
+    'existencias: cantidad de costos igual a la suma de saldos y valor 0 sin cantidad',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select costos from inventario_datos) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when (select costos from inventario_datos) = 0 then ''
+         else (select costos from inventario_datos)::text || ' producto(s) con costos que no cuadran con sus saldos' end
+  union all
+  select 38,
+    'existencias: sin lotes negativos ni series repetidas, y saldos negativos sin lote',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select negativas_lote from inventario_datos) > 0 then 'DIFIERE'
+         when (select negativas from inventario_datos) > 0 then 'AVISO'
+         else 'OK' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when (select negativas_lote from inventario_datos) > 0
+           then (select negativas_lote from inventario_datos)::text || ' saldo(s) de lote negativos o serie(s) con total distinto de 0 o 1'
+         when (select negativas from inventario_datos) > 0
+           then (select negativas from inventario_datos)::text || ' saldo(s) negativos sin lote (admitidos o de cuando se admitían)'
+         else '' end
+  union all
+  select 39,
+    'existencias: ningún movimiento con fecha cerrada por la fecha de bloqueo vigente al registrarse',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when coalesce((select cerrados from inventario_datos), 0) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when coalesce((select cerrados from inventario_datos), 0) = 0 then ''
+         else (select cerrados from inventario_datos)::text || ' movimiento(s) en periodo cerrado: se corrigen anulando' end
+  union all
+  select 40,
+    'existencias: bloqueos de costos, líneas, productos y bodegas en el código',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select count(*) from inventario_40) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from inventario_40), '') end
+  union all
+  select 41,
+    'existencias: costos en una moneda distinta de la base',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when coalesce((select otra_moneda from inventario_datos), 0) = 0 then 'OK'
+         else 'AVISO' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when coalesce((select otra_moneda from inventario_datos), 0) = 0 then ''
+         else (select otra_moneda from inventario_datos)::text || ' producto(s) con costo en otra moneda: no se publican hasta revalorarlos' end
+  union all
+  select 42,
+    'existencias: saldos en productos o bodegas archivados',
+    case when not (select existe from hay_inventario) then 'OMITIDO'
+         when (select archivados from inventario_datos) is null then 'OK'
+         else 'AVISO' end,
+    case when not (select existe from hay_inventario) then 'Existencias no está instalado (24-inventario.sql)'
+         when (select archivados from inventario_datos) is null then ''
+         else 'restaurar y sacar con un documento: ' || (select archivados from inventario_datos) end
 ) v
 order by orden;

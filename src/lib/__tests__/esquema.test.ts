@@ -11,6 +11,14 @@ const PATRON = /^(\d{2})[a-z]?-[a-z0-9-]+\.sql$/
 const NUCLEO_PR4 = ['00-base.sql', '01-seguridad.sql', '02-auditoria.sql', '03-mfa.sql', '04-instalacion-modulos.sql']
 const NUCLEO_N2 = ['05-perfiles.sql', '06-avisos.sql', '07-widgets-uso.sql', '08-ia.sql', '09-storage-base.sql']
 
+// Tablas con llave hacia productos(id) que no son líneas registradas
+// (docs/modulos/inventario.md, 2.12): guardan la cantidad en unidad base y
+// nacen de una línea registrada o de la publicación. La misma lista cerrada
+// que no_lineas de verificar.sql
+const NO_LINEAS = ['inventario_lotes', 'inventario_movimientos', 'inventario_saldos', 'inventario_costos', 'inventario_niveles']
+// producto_id sin llave: la huella de la línea cuando se escribió el costo (2.6)
+const HUELLAS = ['inventario_lineas_costos']
+
 const archivos = readdirSync(CARPETA)
   .filter((n) => PATRON.test(n))
   .sort()
@@ -491,14 +499,14 @@ describe('supabase/pruebas/rls-simulacion.sql', () => {
     expect(sim.match(/^do \$\$$/gm)?.length).toBe(sim.match(/^end \$\$;$/gm)?.length)
   })
 
-  it('tiene las secciones 0 a 20 y la 0 lee instalador.cuentas_prueba', () => {
-    for (let n = 0; n <= 20; n++) expect(sim).toContain(`-- ============ ${n}) `)
+  it('tiene las secciones 0 a 22 y la 0 lee instalador.cuentas_prueba', () => {
+    for (let n = 0; n <= 22; n++) expect(sim).toContain(`-- ============ ${n}) `)
     expect(bloques.find((b) => b.startsWith('-- ============ 0) '))).toMatch(/from instalador\.cuentas_prueba where rol = 'qa'/)
   })
 
   it('cada sección después de la 0 se niega a correr suelta', () => {
     const secciones = bloques.filter((b) => /^-- ============ [1-9]\d*\) /.test(b))
-    expect(secciones.length).toBe(20)
+    expect(secciones.length).toBe(22)
     for (const s of secciones) expect(s).toMatch(/current_setting\('rls\.txid', true\) is distinct from txid_current\(\)::text then\s+raise exception/)
   })
 
@@ -751,7 +759,11 @@ describe('esquema: 22-catalogo', () => {
     expect(lineasSinContrato("create table if not exists public.x_lineas (id uuid, producto_id uuid not null);")).toEqual(['x_lineas'])
     expect(lineasSinContrato("create table if not exists public.x_lineas (id uuid,\n  producto_id uuid);\nselect public.productos_aplicar_linea('public.x_lineas', 'inventario', true);")).toEqual([])
     expect(lineasSinContrato('create table if not exists public.x (id uuid, otro_producto_id uuid);')).toEqual([])
-    for (const x of archivos.filter((f) => f.nombre !== '22-catalogo.sql')) expect(lineasSinContrato(x.sql), x.nombre).toEqual([])
+    // Las de NO_LINEAS no son líneas (llevan llave pero no copian ni cuentan en
+    // una unidad elegida) y la huella de un costo no lleva llave
+    for (const x of archivos.filter((f) => f.nombre !== '22-catalogo.sql')) {
+      expect(lineasSinContrato(x.sql).filter((t) => !NO_LINEAS.includes(t) && !HUELLAS.includes(t)), x.nombre).toEqual([])
+    }
   })
 
   it('ningún grant ni política para anon y ninguna política abre con true', () => {
@@ -1139,6 +1151,190 @@ describe('esquema: 02b-auditoria-freno', () => {
     expect(s20).toContain('for i in 1..300 loop')
     expect(s20).toContain('for i in 1..200 loop')
     expect(s20.match(/for i in 1\.\.400 loop/g)?.length).toBe(2)
+  })
+})
+
+describe('esquema: 09d-bloqueo', () => {
+  const sql = archivos.find((x) => x.nombre === '09d-bloqueo.sql')!.sql
+  const cuerpo = (nombre: string) => new RegExp(`function\\s+public\\.${nombre}\\([^)]*\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$`, 'i').exec(sql)![1]
+  const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+  const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
+  const s21 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 21) '))!
+
+  it('va después de 09c y es del núcleo', () => {
+    const nombres = archivos.map((x) => x.nombre)
+    expect(nombres.indexOf('09d-bloqueo.sql')).toBe(nombres.indexOf('09c-estados.sql') + 1)
+    expect(verificar).toMatch(/'modulos_instalacion', 'bloqueos',/)
+  })
+
+  it('bloqueos: solo ámbito global, motivo de 3 a 300, sin update ni delete para la API ni la service role', () => {
+    expect(tablas(sql)).toEqual(['bloqueos'])
+    expect(sql).toContain("constraint bloqueos_ambito_check check (ambito in ('global'))")
+    expect(sql).toContain('check (char_length(btrim(motivo)) between 3 and 300)')
+    expect(sql).toMatch(/revoke all on table public\.bloqueos from anon, authenticated, service_role;/)
+    expect(sql).not.toMatch(/grant\s+[^;]*(?:update|delete|all)[^;]*on\s+table\s+public\.bloqueos/i)
+    expect(sql).toMatch(/create policy bloqueos_insert on public\.bloqueos\s+for insert to authenticated\s+with check \(\(select public\.is_admin\(\)\)\);/)
+    expect(sql).not.toMatch(/create\s+policy\s+\w+\s+on\s+public\.bloqueos\s+for\s+(?:update|delete|all)/i)
+  })
+
+  it('el sello toma el bloqueo exclusivo antes de sellar con clock_timestamp y rechaza una fecha futura', () => {
+    const c = cuerpo('bloqueos_sellar')
+    const bloqueo = c.indexOf("perform pg_advisory_xact_lock(hashtext('public.bloqueos'));")
+    expect(bloqueo).toBeGreaterThan(-1)
+    expect(bloqueo).toBeLessThan(c.indexOf('new.created_at := clock_timestamp();'))
+    expect(c).toContain('new.autor_id := auth.uid();')
+    expect(c).toContain("hint = 'bloqueo_futuro'")
+    expect(sql).toMatch(/create trigger bloqueos_sellar before insert on public\.bloqueos/)
+  })
+
+  it('bloqueo_exigir es volatile e invoker, toma el compartido de la misma llave y falla cerrado', () => {
+    expect(sql).toMatch(/function public\.bloqueo_exigir\(p_fecha date, p_ambito text default 'global'\)\s+returns void language plpgsql volatile security invoker/)
+    const c = cuerpo('bloqueo_exigir')
+    expect(c.indexOf("perform pg_advisory_xact_lock_shared(hashtext('public.bloqueos'));")).toBeLessThan(c.indexOf('from public.bloqueos b'))
+    expect(c).toMatch(/if p_fecha is null then\s+raise exception[^;]*hint = 'bloqueo_periodo'/)
+    expect(c).toMatch(/p_fecha <= v_fecha/)
+    expect(c).toContain("hint = 'bloqueo_ambito'")
+    expect(funciones(sql).filter((f) => f.definer)).toEqual([])
+  })
+
+  it('verificar.sql trae la 29 y la simulación la sección 21 con sus casos', () => {
+    expect(verificar).toMatch(/select 29,\s+'fecha de bloqueo: /)
+    expect(verificar).toContain("'09d-bloqueo.sql no está aplicado'")
+    expect(s21).toContain('OMITIDO 21    fecha de bloqueo · falta 09d-bloqueo.sql')
+    for (let n = 1; n <= 7; n++) expect(s21, `21.${n}`).toContain(`'21.${n}  `)
+  })
+})
+
+describe('esquema: 24-inventario', () => {
+  const sql = archivos.find((x) => x.nombre === '24-inventario.sql')!.sql
+  const cuerpo = (nombre: string) => new RegExp(`function\\s+public\\.${nombre}\\([^)]*\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$`, 'i').exec(sql)![1]
+  const sentencias = sql.split(';').map((s) => s.trim())
+  const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+  const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
+  const s22 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 22) '))!
+
+  it('cada tabla del registro inventario se crea en el archivo y lleva aplicar_politica_modulo', async () => {
+    const { tablasDe, moduloPorSlug } = await import('../modulos')
+    const lista = tablasDe('inventario')
+    expect(lista.length).toBe(10)
+    expect(moduloPorSlug('inventario')!.sql).toBe('24-inventario.sql')
+    expect(tablas(sql).sort()).toEqual([...lista].sort())
+    for (const t of lista) {
+      expect(sql, t).toMatch(new RegExp(`select\\s+public\\.aplicar_politica_modulo\\('public\\.${t}',\\s*array\\['inventario'\\]\\);`, 'i'))
+    }
+    expect(sql.search(/select\s+public\.aplicar_exigir_mfa\(\);/i)).toBeLessThan(sql.lastIndexOf('do $$'))
+  })
+
+  it('las únicas security definer son las tres del diseño y ninguna empieza por productos_', () => {
+    const definer = funciones(sql).filter((f) => f.definer).map((f) => f.nombre).sort()
+    expect(definer).toEqual(['inventario_anular', 'inventario_producto_validar', 'inventario_publicar'])
+    expect(funciones(sql).filter((f) => f.nombre.startsWith('productos_'))).toEqual([])
+    expect(sql).toMatch(/revoke execute on function public\.inventario_aplicar\(uuid, boolean, text\) from public, anon, authenticated, service_role;/)
+    expect(sql).not.toMatch(/grant\s+execute\s+on\s+function\s+public\.inventario_aplicar/i)
+  })
+
+  it('publicar y anular comprueban sesión, módulo, permiso y segundo factor antes de llamar a inventario_aplicar', () => {
+    for (const f of ['inventario_publicar', 'inventario_anular']) {
+      const c = cuerpo(f)
+      const guarda = c.indexOf("auth.uid() is null or not public.has_modulo('inventario') or not public.puede_ver_app('inventario')")
+      expect(guarda, f).toBeGreaterThan(-1)
+      expect(c, f).toMatch(/not public\.has_perm\('publicar_inventario'\) or not public\.mfa_ok\(\)/)
+      expect(guarda, f).toBeLessThan(c.indexOf('public.inventario_aplicar('))
+    }
+    expect(cuerpo('inventario_anular')).toContain("hint = 'inventario_motivo'")
+  })
+
+  it('inventario_lineas pasa por productos_aplicar_linea y su validación va entre productos_linea_preparar y el sello', () => {
+    expect(sql).toContain("select public.productos_aplicar_linea('public.inventario_lineas', 'inventario', false);")
+    const nombre = /create trigger (\w+) before insert or update or delete on public\.inventario_lineas\b/.exec(sql)![1]
+    expect(nombre > 'productos_linea_preparar').toBe(true)
+    expect(nombre < 'zy_estados_guardia').toBe(true)
+    expect(cuerpo('inventario_linea_validar')).toContain('v_base := round(new.cantidad * new.factor, 6);')
+    expect(cuerpo('inventario_linea_validar')).toMatch(/where k\.id = v_documento for share;/)
+  })
+
+  it('NO_LINEAS es la misma lista en verificar.sql y aquí', () => {
+    const bloque = /no_lineas as \(([\s\S]*?)\n\),/.exec(verificar)![1]
+    expect([...bloque.matchAll(/\('(\w+)'\)/g)].map((m) => m[1]).sort()).toEqual([...NO_LINEAS].sort())
+    expect(verificar).toMatch(/not exists \(select 1 from no_lineas nl where to_regclass\('public\.' \|\| nl\.tabla\) = k\.conrelid\)/)
+  })
+
+  it('ningún grant ni política para anon, ninguna política abre con true y el libro no se escribe desde la API', () => {
+    for (const s of sentencias.filter((x) => /^(grant|create\s+policy)\b/i.test(x))) expect(s).not.toMatch(/\banon\b/i)
+    expect(sql).not.toMatch(/using\s*\(\s*true\s*\)/i)
+    expect(sql).not.toMatch(/with\s+check\s*\(\s*true\s*\)/i)
+    for (const t of ['inventario_movimientos', 'inventario_movimientos_valor', 'inventario_saldos', 'inventario_costos']) {
+      expect(sql, t).not.toMatch(new RegExp(`grant\\s+(?!select\\b)[^;]*on\\s+table\\s+(?:[\\w.]+,\\s*)*public\\.${t}\\b`, 'i'))
+      expect(sql, t).not.toMatch(new RegExp(`create\\s+policy\\s+\\w+\\s+on\\s+public\\.${t}\\s+for\\s+(?:insert|update|delete|all)`, 'i'))
+    }
+    const docs = /grant update \(([^)]*)\) on table public\.inventario_documentos to authenticated;/.exec(sql)![1]
+    for (const c of ['estado', 'numero', 'tipo', 'origen', 'publicado_en', 'anulado_en']) expect(docs).not.toMatch(new RegExp(`\\b${c}\\b`))
+    expect(sql).toMatch(/create trigger inventario_libro_inmutable before update or delete on public\.inventario_movimientos\s/)
+    expect(sql).toMatch(/create trigger inventario_libro_inmutable before update or delete on public\.inventario_movimientos_valor\s/)
+  })
+
+  it('el costo vive en tablas propias que solo se leen con ver_costos', () => {
+    for (const t of ['inventario_costos', 'inventario_movimientos_valor', 'inventario_lineas_costos']) {
+      expect(sql, t).toMatch(new RegExp(`create policy ${t}_select on public\\.${t}\\s+for select to authenticated using \\(\\(select public\\.has_perm\\('ver_costos'\\)\\) and \\(select public\\.puede_ver_app\\('inventario'\\)\\)\\);`))
+    }
+  })
+
+  it('inventario_aplicar bloquea en orden fijo, exige la fecha de bloqueo y traduce la espera', () => {
+    const c = cuerpo('inventario_aplicar')
+    const orden = ['from public.inventario_documentos k where k.id = p_id for update', 'order by l.orden, l.id for update',
+                   'order by k.id for share loop', 'order by c.producto_id for update', 'on conflict (producto_id, codigo) do nothing',
+                   'order by s.producto_id, s.bodega_id, s.lote_id\n     for update']
+    const pos = orden.map((x) => c.indexOf(x))
+    for (const [i, p] of pos.entries()) expect(p, orden[i]).toBeGreaterThan(-1)
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos)
+    expect(c.indexOf("perform public.bloqueo_exigir(d.fecha, 'global');")).toBeLessThan(c.indexOf('insert into public.inventario_movimientos'))
+    expect(c).toMatch(/exception\s+when lock_not_available or deadlock_detected then\s+raise exception[\s\S]*?errcode = sqlstate, hint = 'inventario_ocupado'/)
+    expect(c).toContain("public.series_siguiente('inventario_' || d.tipo, d.fecha)")
+    expect(c).toContain("perform public.aplicar_transicion('inventario_documento', p_id, 'borrador', 'publicado');")
+    expect(c).toContain("perform public.aplicar_transicion('inventario_documento', p_id, 'publicado', 'anulado');")
+    // Negativas solo con true en JSON: cualquier otro valor es falso
+    expect(c).toContain("coalesce((i.ajustes #> '{inventario,negativas}') = 'true'::jsonb, false)")
+  })
+
+  it('las publicaciones y anulaciones no escriben audit_log por su cuenta (la transición ya está exenta del freno)', () => {
+    for (const f of ['inventario_aplicar', 'inventario_publicar', 'inventario_anular', 'inventario_importar_conteo']) {
+      expect(cuerpo(f), f).not.toMatch(/insert into public\.audit_log/i)
+    }
+    expect(sql).not.toMatch(/function\s+public\.audit_log_freno/i)
+  })
+
+  it('columna seguimiento y guarda sobre productos sin tocar 22-catalogo.sql', () => {
+    expect(sql).toContain("alter table public.productos add column if not exists seguimiento text not null default 'ninguno';")
+    expect(sql).toContain("check (seguimiento in ('ninguno', 'lote', 'serie'))")
+    const nombre = /create trigger (\w+) before update on public\.productos\b/.exec(sql)![1]
+    expect(nombre).toBe('productos_validar_inventario')
+    expect(nombre > 'productos_preparar' && nombre < 'zz_contrato_sellar').toBe(true)
+    for (const pista of ['inventario_seguimiento_fijo', 'inventario_tipo_fijo', 'inventario_con_existencias']) {
+      expect(cuerpo('inventario_producto_validar')).toContain(`hint = '${pista}'`)
+    }
+  })
+
+  it('semillas: las tres ubicaciones virtuales del sistema y las cuatro series con huecos', () => {
+    expect(sql).toMatch(/\('PROVEEDOR', 'Proveedores', 'proveedor', true, 'sistema'\),\s+\('CLIENTE', 'Clientes', 'cliente', true, 'sistema'\),\s+\('AJUSTE', 'Ajustes de inventario', 'ajuste', true, 'sistema'\)/)
+    for (const [clave, prefijo] of [['inventario_entrada', 'EN-'], ['inventario_salida', 'SA-'], ['inventario_traslado', 'TR-'], ['inventario_conteo', 'AJ-']]) {
+      expect(sql).toContain(`('${clave}', '${prefijo}', 5, 'con_huecos')`)
+    }
+    expect(sql).toMatch(/select public\.estados_registrar\('inventario_documento', 'public\.inventario_documentos'\);/)
+  })
+
+  it('verificar.sql trae la 24 con NO_LINEAS y las 30 a 42, OMITIDO si Existencias no está instalado', () => {
+    for (let n = 30; n <= 42; n++) expect(verificar, String(n)).toMatch(new RegExp(`select ${n},\\s+'existencias: `))
+    expect(verificar.match(/'Existencias no está instalado \(24-inventario\.sql\)'/g)?.length).toBe(13)
+    expect(verificar).toMatch(/to_regclass\('public\.inventario_movimientos'\) is not null as existe/)
+  })
+
+  it('la sección 22 de rls-simulacion sale OMITIDO sin 24-inventario.sql, publica por RPC y trae los casos del diseño', () => {
+    expect(s22).toContain('OMITIDO 22    existencias · falta 24-inventario.sql')
+    for (let n = 1; n <= 36; n++) expect(s22, `22.${n}`).toContain(`'22.${n}${n < 10 ? '  ' : ' '}`)
+    expect(s22).toContain('perform public.inventario_publicar(p_id);')
+    expect(s22).toMatch(/create function pg_temp\.prueba_rls_inv_como[\s\S]*?set local role authenticated;/)
+    expect(s22).toContain('generate_series(1, 500)')
+    expect(s22).toMatch(/v_ms < 4000/)
   })
 })
 
