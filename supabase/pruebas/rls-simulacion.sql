@@ -65,8 +65,9 @@
 --      código fijo en archivados y con líneas, línea que cambia de producto,
 --      registro de líneas huérfano y unidad base o clase archivadas
 --  20) freno de la auditoría: 300 filas por hora y por miembro, created_at
---      del servidor, la acción sola no exime, y 400 transiciones,
---      exportaciones o importaciones seguidas no fallan
+--      del servidor, la acción sola no exime, 400 transiciones,
+--      exportaciones o importaciones seguidas no fallan, y con una homónima
+--      fuera de public no hay exención
 -- Las secciones 8 a 11 salen OMITIDO si falta su archivo de 05 a 09; la 12
 -- y la 13, si falta 21-crm.sql; la 14, si falta 01b-ultimo-administrador.sql;
 -- la 15, si falta 21c-crm-exportar.sql; la 16, si falta 00b-contrato-tabla.sql
@@ -3206,6 +3207,32 @@ begin
     perform set_config('request.jwt.claims', '', true);
     select count(*) - v_m into v_n from public.audit_log where user_id = v_miembro and action = 'productos.importar';
     r := r || E'\n' || case when v = 'importó' and v_n = 400 then 'OK      ' else 'FALLA   ' end || '20.7  400 importaciones del catálogo con el tope lleno → importó / 400 en auditoría · ' || v || ' / ' || v_n;
+  end if;
+
+  -- 20.8 Una homónima fuera de public quita la exención. El bloque termina en
+  -- excepción: el esquema y la función se deshacen
+  if to_regprocedure('public.productos_importar(jsonb,boolean)') is null then
+    r := r || E'\nOMITIDO 20.8  homónima fuera de public · falta 22-catalogo.sql';
+  else
+    begin
+      create schema prueba_rls_homonima;
+      create function prueba_rls_homonima.productos_importar(jsonb, boolean) returns void language sql as 'select null';
+      perform set_config('request.jwt.claims', v_jm, true);
+      set local role authenticated;
+      begin
+        perform public.productos_importar('[]'::jsonb, false);
+        v := 'importó';
+      exception when others then
+        get stacked diagnostics w = pg_exception_hint;
+        v := sqlstate || ' ' || w || case when position('fuera de public' in sqlerrm) > 0 then ' con motivo' else ' sin motivo' end;
+      end;
+      raise exception 'deshacer 20.8';
+    exception when others then
+      if sqlerrm <> 'deshacer 20.8' then v := sqlstate; end if;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    r := r || E'\n' || case when v = '42501 auditoria_limite con motivo' then 'OK      ' else 'FALLA   ' end || '20.8  importación con una homónima fuera de public y el tope lleno → 42501 auditoria_limite con motivo · ' || v;
   end if;
 
   perform set_config('request.jwt.claims', '', true);

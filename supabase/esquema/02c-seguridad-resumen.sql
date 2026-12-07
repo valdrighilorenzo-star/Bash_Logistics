@@ -12,8 +12,8 @@
 -- añade:
 --   | Clave                    | Qué lista                                           |
 --   |--------------------------|-----------------------------------------------------|
---   | grants_anon              | privilegios de public para anon o PUBLIC, de tabla  |
---   |                          | y de columna                                        |
+--   | grants_anon              | privilegios de public para anon o PUBLIC, de tabla, |
+--   |                          | de columna y de secuencia                           |
 --   | politicas_true           | políticas de public y storage que no son de lectura |
 --   |                          | y llevan using o with check a secas en true         |
 --   | buckets_publicos         | buckets que se sirven sin la RLS                    |
@@ -100,6 +100,13 @@ returns jsonb language sql stable security definer set search_path = public, pg_
          join pg_catalog.pg_namespace n on n.oid = c.relnamespace
          cross join lateral pg_catalog.aclexplode(a.attacl) x
         where n.nspname = 'public' and a.attacl is not null
+          and x.grantee in (0, 'anon'::regrole::oid)) ||
+      (select coalesce(jsonb_agg(c.relname || ':' || x.privilege_type
+                                 order by c.relname, x.privilege_type), '[]'::jsonb)
+         from pg_catalog.pg_class c
+         join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+         cross join lateral pg_catalog.aclexplode(c.relacl) x
+        where n.nspname = 'public' and c.relkind = 'S' and c.relacl is not null
           and x.grantee in (0, 'anon'::regrole::oid)),
     'politicas_true', (
       select coalesce(jsonb_agg(p.schemaname || '.' || p.tablename || '.' || p.policyname

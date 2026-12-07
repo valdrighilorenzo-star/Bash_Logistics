@@ -236,7 +236,8 @@ describe('hallazgosDe', () => {
   })
 
   it.each([
-    ['grants_anon', 'roles:SELECT', 'Privilegios de tablas para anon'],
+    ['grants_anon', 'roles:SELECT', 'Privilegios de tablas o secuencias para anon'],
+    ['grants_anon', 'serie_producto:USAGE', 'Privilegios de tablas o secuencias para anon'],
     ['politicas_true', 'public.roles.abierta', 'Políticas de escritura abiertas (true)'],
     ['buckets_publicos', 'privados', 'Buckets públicos no previstos'],
     ['storage_select_anon', 'leer todo', 'Lectura de storage para anon'],

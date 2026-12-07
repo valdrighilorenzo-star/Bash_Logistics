@@ -5,7 +5,7 @@
 -- instalación. Las comprobaciones que leen las filas de modulos_instalacion
 -- contra el registro src/lib/modulos.ts (slugs, límites, dependencias) las
 -- hace aplicar.mjs después de esta consulta (comprobarModulos, números 9 a
--- 11; las de aquí siguen con la 12 a la 27), porque una consulta suelta no
+-- 11; las de aquí siguen con la 12 a la 28), porque una consulta suelta no
 -- puede nombrar una tabla que quizá no existe todavía. Las de Productos (19
 -- a 26) salen OMITIDO si el módulo no está instalado y leen sus datos con
 -- query_to_xml y consultas fijas, como la 18.
@@ -407,6 +407,14 @@ resumen_27 as (
                        cross join lateral jsonb_array_elements_text(r.j -> k.clave) as x(valor)
                        where not (k.clave = ''buckets_publicos'' and x.valor in (''avatares'', ''marca''))',
                      false, false, '')) end) as x(t)
+),
+-- 28: una homónima fuera de public de las tres funciones exentas del freno de
+-- la auditoría (02b-auditoria-freno.sql) les quita la exención
+homonimas_28 as (
+  select n.nspname || '.' || p.proname as motivo
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname <> 'public'
+    and p.proname in ('aplicar_transicion', 'crm_exportar', 'productos_importar')
 )
 select orden, comprobacion, estado, detalle from (
   select 1 as orden,
@@ -608,5 +616,10 @@ select orden, comprobacion, estado, detalle from (
          else 'DIFIERE' end,
     case when not coalesce((select v3 from resumen), false) then 'falta 02c-seguridad-resumen.sql (npm run instalar)'
          else coalesce((select string_agg(motivo, ', ' order by motivo) from resumen_27), '') end
+  union all
+  select 28,
+    'funciones exentas del freno de la auditoría sin homónimas fuera de public',
+    case when (select count(*) from homonimas_28) = 0 then 'OK' else 'DIFIERE' end,
+    coalesce((select string_agg(motivo, ', ' order by motivo) from homonimas_28), '')
 ) v
 order by orden;

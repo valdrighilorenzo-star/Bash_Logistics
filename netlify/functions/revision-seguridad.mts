@@ -53,7 +53,7 @@ export type Hallazgo = { titulo: string; items: string[] }
 
 // Lo que el esquema del producto deja abierto a propósito. Hoy solo los dos
 // buckets de 09-storage-base.sql, que sirven logos y avatares por URL
-// pública; ninguna tabla, política, función ni listado para anon. Un cambio
+// pública; ninguna tabla, secuencia, política, función ni listado para anon. Un cambio
 // aquí va también en la comprobación 27 de verificar.sql.
 export const ACEPTADOS = {
   grants_anon: [],
@@ -64,7 +64,7 @@ export const ACEPTADOS = {
 } as const satisfies Record<string, readonly string[]>
 
 const TITULOS_ACEPTADOS: Record<keyof typeof ACEPTADOS, string> = {
-  grants_anon: 'Privilegios de tablas para anon',
+  grants_anon: 'Privilegios de tablas o secuencias para anon',
   politicas_true: 'Políticas de escritura abiertas (true)',
   buckets_publicos: 'Buckets públicos no previstos',
   storage_select_anon: 'Lectura de storage para anon',

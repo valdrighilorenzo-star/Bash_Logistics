@@ -1108,6 +1108,13 @@ describe('esquema: 02b-auditoria-freno', () => {
     expect(cuerpo).toMatch(/if v_pila ~ \([^\n]*\|\| v_firma \|\| ' '\) then\s+return new;/)
   })
 
+  it('con una homónima fuera de public no hay exención, y verificar.sql vigila las mismas funciones', () => {
+    expect(cuerpo).toMatch(/p\.proname = v_nombre and p\.pronamespace <> 'public'::pg_catalog\.regnamespace\) then\s+v_motivo :=[\s\S]*?\belsif v_pila ~/)
+    const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+    const vigiladas = /p\.proname in \(('aplicar_transicion'[^)]*)\)/.exec(verificar)![1]
+    expect(vigiladas.match(/\w+/g)).toEqual(exentas.map((e) => e.funcion))
+  })
+
   // Una función nueva que escriba la auditoría con la sesión, o una firma que
   // cambie, quedaría sujeta al tope sin que nadie lo note
   it('cada función que escribe auditoría de cliente está en la lista, con su firma', () => {
@@ -1128,7 +1135,7 @@ describe('esquema: 02b-auditoria-freno', () => {
     const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
     const s20 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 20) '))!
     expect(s20).toContain('OMITIDO 20    freno de la auditoría · falta 02b-auditoria-freno.sql')
-    for (let n = 1; n <= 7; n++) expect(s20, `20.${n}`).toContain(`'20.${n}  `)
+    for (let n = 1; n <= 8; n++) expect(s20, `20.${n}`).toContain(`'20.${n}  `)
     expect(s20).toContain('for i in 1..300 loop')
     expect(s20).toContain('for i in 1..200 loop')
     expect(s20.match(/for i in 1\.\.400 loop/g)?.length).toBe(2)

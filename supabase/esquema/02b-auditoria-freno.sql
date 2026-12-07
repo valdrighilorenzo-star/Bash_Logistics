@@ -25,7 +25,11 @@
 -- pueden fallar por el freno: aplicar_transicion (09c), crm_exportar (21c)
 -- y productos_importar (22). Una fila queda fuera del tope solo si su acción
 -- es la de una de ellas Y la pila de llamadas (PG_CONTEXT) muestra que la
--- está insertando esa función, con su firma.
+-- está insertando esa función de public, con su firma, y no existe ninguna
+-- función con ese nombre fuera de public.
+--   · La pila nombra la función sin esquema si está en el search_path: una
+--     homónima de otro esquema se vería igual. Con una en pg_proc no hay
+--     exención y el error del tope lo dice.
 --   · No basta la acción: el cliente puede mandar 'estados.transicion' en un
 --     insert directo. La pila no la puede fabricar.
 --   · No se usa una marca de transacción puesta por las funciones: habría que
@@ -72,6 +76,8 @@ returns trigger language plpgsql security definer set search_path = public, pg_t
 declare
   v_firma text;
   v_pila text;
+  v_nombre text;
+  v_motivo text := '';
 begin
   if new.origen <> 'cliente' or auth.uid() is null then
     return new;
@@ -85,15 +91,19 @@ begin
   end;
   if v_firma is not null then
     get diagnostics v_pila = pg_context;
+    v_nombre := substring(v_firma from '^[a-z_]+');
+    if exists (select 1 from pg_catalog.pg_proc p
+                where p.proname = v_nombre and p.pronamespace <> 'public'::pg_catalog.regnamespace) then
+      v_motivo := ' (sin exención: hay una función ' || v_nombre || ' fuera de public)';
     -- Una línea de la pila que no es la primera (esta función) y que nombra
     -- la función sin ser el texto citado de una sentencia
-    if v_pila ~ ('\n[^\n"]* (public\.)?' || v_firma || ' ') then
+    elsif v_pila ~ ('\n[^\n"]* (public\.)?' || v_firma || ' ') then
       return new;
     end if;
   end if;
 
   if public.rate_limit_hit('audit:' || auth.uid()::text, 3600, 300) then
-    raise exception 'Demasiados registros de auditoría: espera a la hora siguiente'
+    raise exception 'Demasiados registros de auditoría: espera a la hora siguiente%', v_motivo
       using errcode = '42501', hint = 'auditoria_limite';
   end if;
   return new;
