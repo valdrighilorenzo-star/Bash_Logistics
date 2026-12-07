@@ -174,6 +174,8 @@ describe('aplicar.mjs: aplicación', () => {
       expect(esNucleo(a)).toBe(false)
     }
     expect(esNucleo('03-mfa.sql')).toBe(true)
+    expect(esNucleo('02b-auditoria-freno.sql')).toBe(true)
+    expect(esNucleo('02c-seguridad-resumen.sql')).toBe(true)
     expect(esNucleo('verificar.sql')).toBe(false)
   })
 

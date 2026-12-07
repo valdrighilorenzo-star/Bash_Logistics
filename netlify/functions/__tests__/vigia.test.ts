@@ -46,6 +46,7 @@ import { broadcastEmail, sendEmailTo, teamEmails } from '../../lib/email.mts'
 import { broadcastPush, idsQueVenApp } from '../../lib/push.mts'
 import pushNotify from '../push-notify.mts'
 import revisionSeguridad, {
+  ACEPTADOS,
   UMBRAL_LEADS_24H,
   UMBRAL_REVELACIONES_24H,
   config as configRevision,
@@ -207,6 +208,11 @@ const LIMPIO: ResumenSeguridad = {
   storage_exigir_mfa: true,
   cambios_24h: {},
   leads_24h: 2,
+  grants_anon: [],
+  politicas_true: [],
+  buckets_publicos: ['avatares', 'marca'],
+  storage_select_anon: [],
+  invoker_ejecutables_anon: [],
 }
 
 describe('hallazgosDe', () => {
@@ -217,6 +223,27 @@ describe('hallazgosDe', () => {
   it('tolera claves ausentes o con tipos inesperados', () => {
     expect(hallazgosDe({})).toEqual([])
     expect(hallazgosDe({ tablas_sin_rls: 'x' as unknown as string[], leads_24h: '99' as unknown as number })).toEqual([])
+  })
+
+  it('todo lo aceptado no genera avisos', () => {
+    expect(hallazgosDe({ ...LIMPIO, ...Object.fromEntries(Object.entries(ACEPTADOS).map(([k, v]) => [k, [...v]])) })).toEqual([])
+    expect(Object.keys(ACEPTADOS)).toEqual(['grants_anon', 'politicas_true', 'buckets_publicos', 'storage_select_anon', 'invoker_ejecutables_anon'])
+    // verificar.sql (comprobación 27) acepta los mismos buckets y nada más
+    const verificar = readFileSync(fileURLToPath(new URL('../../../supabase/esquema/verificar.sql', import.meta.url)), 'utf8')
+    const buckets = /k\.clave = ''buckets_publicos'' and x\.valor in \(([^)]*)\)/.exec(verificar)![1]
+    expect(buckets.match(/[a-z-]+/g)).toEqual([...ACEPTADOS.buckets_publicos])
+    expect([ACEPTADOS.grants_anon, ACEPTADOS.politicas_true, ACEPTADOS.storage_select_anon, ACEPTADOS.invoker_ejecutables_anon].flat()).toEqual([])
+  })
+
+  it.each([
+    ['grants_anon', 'roles:SELECT', 'Privilegios de tablas para anon'],
+    ['politicas_true', 'public.roles.abierta', 'Políticas de escritura abiertas (true)'],
+    ['buckets_publicos', 'privados', 'Buckets públicos no previstos'],
+    ['storage_select_anon', 'leer todo', 'Lectura de storage para anon'],
+    ['invoker_ejecutables_anon', 'abierta()', 'Funciones ejecutables por anon'],
+  ] as const)('%s con un elemento no aceptado es un hallazgo', (clave, elemento, titulo) => {
+    const aceptados: readonly string[] = ACEPTADOS[clave]
+    expect(hallazgosDe({ ...LIMPIO, [clave]: [...aceptados, elemento] })).toEqual([{ titulo, items: [elemento] }])
   })
 
   it('detecta funciones definer ejecutables por anon', () => {

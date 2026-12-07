@@ -5,7 +5,7 @@
 -- instalación. Las comprobaciones que leen las filas de modulos_instalacion
 -- contra el registro src/lib/modulos.ts (slugs, límites, dependencias) las
 -- hace aplicar.mjs después de esta consulta (comprobarModulos, números 9 a
--- 11; las de aquí siguen con la 12 a la 26), porque una consulta suelta no
+-- 11; las de aquí siguen con la 12 a la 27), porque una consulta suelta no
 -- puede nombrar una tabla que quizá no existe todavía. Las de Productos (19
 -- a 26) salen OMITIDO si el módulo no está instalado y leen sus datos con
 -- query_to_xml y consultas fijas, como la 18.
@@ -382,6 +382,31 @@ productos_25 as (
                ('public.productos_preparar()', 'pg_advisory_xact_lock(')) as x(funcion, guarda)
   left join pg_proc p on p.oid = to_regprocedure(x.funcion)
   where p.oid is null or position(x.guarda in p.prosrc) = 0
+),
+-- Resumen de seguridad (02c-seguridad-resumen.sql): v3, solo de la service
+-- role, y su inventario dentro de lo aceptado (los mismos ACEPTADOS de
+-- netlify/functions/revision-seguridad.mts). Se ejecuta con query_to_xml
+-- solo si la función existe
+resumen as (
+  select p.oid, position('invoker_ejecutables_anon' in p.prosrc) > 0 as v3
+  from pg_proc p
+  where p.oid = to_regprocedure('public.seguridad_resumen()')
+),
+resumen_27 as (
+  select 'seguridad_resumen ejecutable por ' || r.rol as motivo
+  from unnest(array['anon', 'authenticated']) as r(rol)
+  where has_function_privilege(r.rol, to_regprocedure('public.seguridad_resumen()'), 'execute')
+  union all
+  select x.t::text
+  from unnest(case when not coalesce((select v3 from resumen), false) then '{}'::xml[]
+                   else xpath('/table/row/t/text()', query_to_xml(
+                     'select k.clave || '': '' || x.valor as t
+                        from (select public.seguridad_resumen() as j) r
+                       cross join unnest(array[''grants_anon'', ''politicas_true'', ''buckets_publicos'',
+                                               ''storage_select_anon'', ''invoker_ejecutables_anon'']) as k(clave)
+                       cross join lateral jsonb_array_elements_text(r.j -> k.clave) as x(valor)
+                       where not (k.clave = ''buckets_publicos'' and x.valor in (''avatares'', ''marca''))',
+                     false, false, '')) end) as x(t)
 )
 select orden, comprobacion, estado, detalle from (
   select 1 as orden,
@@ -575,5 +600,13 @@ select orden, comprobacion, estado, detalle from (
     case when not (select existe from hay_productos) then 'Productos no está instalado (22-catalogo.sql)'
          when coalesce((select otra_moneda from productos_datos), 0) = 0 then ''
          else (select otra_moneda from productos_datos)::text || ' producto(s) con precio en otra moneda: no se proponen en Ventas' end
+  union all
+  select 27,
+    'seguridad_resumen v3, solo de la service role, sin nada abierto fuera de lo aceptado',
+    case when not coalesce((select v3 from resumen), false) then 'DIFIERE'
+         when (select count(*) from resumen_27) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not coalesce((select v3 from resumen), false) then 'falta 02c-seguridad-resumen.sql (npm run instalar)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from resumen_27), '') end
 ) v
 order by orden;

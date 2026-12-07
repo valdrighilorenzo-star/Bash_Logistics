@@ -3,7 +3,7 @@ import { leerModulos, limiteDe, moduloActivo, type FilaModulo } from '../lib/mod
 import { esCuentaServicio, escHtml, nombrePortal, sendEmailTo, teamEmails, type EmailContent } from '../lib/email.mts'
 
 // Revisión diaria de seguridad. Lee la foto de seguridad_resumen()
-// (migración 64, solo service role) y, si hay algo anómalo, avisa a los
+// (02-auditoria.sql y 02c-seguridad-resumen.sql, solo service role) y, si hay algo anómalo, avisa a los
 // administradores por correo y con una notificación en el portal que abre
 // Administración. Sin hallazgos no envía nada. Una función programada no
 // se puede invocar por HTTP (Netlify responde 403).
@@ -12,6 +12,9 @@ import { esCuentaServicio, escHtml, nombrePortal, sendEmailTo, teamEmails, type 
 //   · una función security definer de public que anon puede ejecutar;
 //   · una tabla de public sin RLS o sin la política exigir_mfa, y el
 //     storage sin ella;
+//   · algo abierto que no está en ACEPTADOS: privilegios para anon,
+//     políticas de escritura en true, buckets públicos, lectura de storage
+//     para anon y funciones sin security definer que anon ejecuta;
 //   · cualquier cambio de las últimas 24 h en roles, asignaciones, bóveda,
 //     apps, herramientas o interruptores (triggers auditar_cambio), y cada
 //     secreto guardado o quitado de la bóveda (credencial.guardar);
@@ -39,9 +42,34 @@ export type ResumenSeguridad = {
   storage_exigir_mfa?: boolean
   cambios_24h?: Record<string, number>
   leads_24h?: number
+  grants_anon?: string[]
+  politicas_true?: string[]
+  buckets_publicos?: string[]
+  storage_select_anon?: string[]
+  invoker_ejecutables_anon?: string[]
 }
 
 export type Hallazgo = { titulo: string; items: string[] }
+
+// Lo que el esquema del producto deja abierto a propósito. Hoy solo los dos
+// buckets de 09-storage-base.sql, que sirven logos y avatares por URL
+// pública; ninguna tabla, política, función ni listado para anon. Un cambio
+// aquí va también en la comprobación 27 de verificar.sql.
+export const ACEPTADOS = {
+  grants_anon: [],
+  politicas_true: [],
+  buckets_publicos: ['avatares', 'marca'],
+  storage_select_anon: [],
+  invoker_ejecutables_anon: [],
+} as const satisfies Record<string, readonly string[]>
+
+const TITULOS_ACEPTADOS: Record<keyof typeof ACEPTADOS, string> = {
+  grants_anon: 'Privilegios de tablas para anon',
+  politicas_true: 'Políticas de escritura abiertas (true)',
+  buckets_publicos: 'Buckets públicos no previstos',
+  storage_select_anon: 'Lectura de storage para anon',
+  invoker_ejecutables_anon: 'Funciones ejecutables por anon',
+}
 
 export const UMBRAL_LEADS_24H = 30
 export const UMBRAL_REVELACIONES_24H = 20
@@ -117,6 +145,12 @@ export function hallazgosDe(r: ResumenSeguridad, revelaciones: Revelaciones = []
   const sinMfa = textos(r.tablas_sin_exigir_mfa)
   if (r.storage_exigir_mfa === false) sinMfa.push('storage.objects')
   if (sinMfa.length) h.push({ titulo: 'Tablas sin la política exigir_mfa', items: sinMfa })
+
+  for (const clave of Object.keys(ACEPTADOS) as (keyof typeof ACEPTADOS)[]) {
+    const aceptados: readonly string[] = ACEPTADOS[clave]
+    const fuera = textos(r[clave]).filter((x) => !aceptados.includes(x))
+    if (fuera.length) h.push({ titulo: TITULOS_ACEPTADOS[clave], items: fuera })
+  }
 
   const cambios = Object.entries(r.cambios_24h ?? {})
     .filter(([accion, n]) => esCambio(accion) && typeof n === 'number' && n > 0)

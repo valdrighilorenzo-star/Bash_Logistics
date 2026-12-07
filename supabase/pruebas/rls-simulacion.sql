@@ -9,7 +9,7 @@
 -- transacción de la sección 0. Nunca muestra valores de la base: solo
 -- conteos, códigos (SQLSTATE) y nombres de funciones o tablas.
 --
--- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18 y 22-catalogo.sql para la 19) y las cuentas de prueba de
+-- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19 y 02b-auditoria-freno.sql para la 20) y las cuentas de prueba de
 -- node tools/instalar/cuentas-prueba.mjs (instalador.cuentas_prueba con qa,
 -- miembro y admin). Sin una cuenta, sus casos salen OMITIDO.
 --
@@ -64,12 +64,15 @@
 --      lee ni escribe, sin edit_productos no cambia nada ni gasta la serie,
 --      código fijo en archivados y con líneas, línea que cambia de producto,
 --      registro de líneas huérfano y unidad base o clase archivadas
+--  20) freno de la auditoría: 300 filas por hora y por miembro, created_at
+--      del servidor, la acción sola no exime, y 400 transiciones,
+--      exportaciones o importaciones seguidas no fallan
 -- Las secciones 8 a 11 salen OMITIDO si falta su archivo de 05 a 09; la 12
 -- y la 13, si falta 21-crm.sql; la 14, si falta 01b-ultimo-administrador.sql;
 -- la 15, si falta 21c-crm-exportar.sql; la 16, si falta 00b-contrato-tabla.sql
 -- (sus casos del CRM, si falta 21d-crm-contrato.sql); la 17, si falta
--- 09b-numeracion.sql; la 18, si falta 09c-estados.sql, y la 19, si falta
--- 22-catalogo.sql.
+-- 09b-numeracion.sql; la 18, si falta 09c-estados.sql; la 19, si falta
+-- 22-catalogo.sql, y la 20, si falta 02b-auditoria-freno.sql.
 -- ============================================================
 
 begin;
@@ -3035,6 +3038,175 @@ begin
   exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || v_n || ' / ' || sqlstate || ' ' || w;
   end;
   r := r || E'\n' || case when v = 'entró / 1 / 23514 productos_unidad_archivada' then 'OK      ' else 'FALLA   ' end || '19.32 línea de un producto con su unidad base y su clase archivadas; otra unidad archivada → entró / 1 / 23514 productos_unidad_archivada · ' || v;
+
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('rls.res', current_setting('rls.res') || r, true);
+end $$;
+
+-- ============ 20) Freno de la auditoría: tope de la sesión y exención de la base ============
+-- 02b-auditoria-freno.sql. El miembro llena su tope de 300 filas; con el
+-- tope lleno, un insert directo sigue rechazado aunque diga ser una acción
+-- exenta, y las tres funciones de la base siguen escribiendo la suya. El
+-- contador se pone a cero antes y now() no avanza dentro de la transacción:
+-- toda la sección cae en la misma hora.
+do $$
+declare
+  r text := '';
+  v text;
+  w text;
+  v_a text;
+  v_n int;
+  v_m int;
+  v_id uuid;
+  v_miembro uuid := nullif(current_setting('rls.miembro'), '')::uuid;
+  v_jm text;
+begin
+  if current_setting('rls.txid', true) is distinct from txid_current()::text then
+    raise exception 'rls-simulacion: correr el archivo entero de una vez (BEGIN … ROLLBACK), no una sección suelta';
+  end if;
+  if to_regprocedure('public.audit_log_freno()') is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 20    freno de la auditoría · falta 02b-auditoria-freno.sql', true);
+    return;
+  end if;
+  if v_miembro is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 20    freno de la auditoría · falta la cuenta miembro', true);
+    return;
+  end if;
+
+  perform set_config('request.jwt.claims', '', true);
+  delete from public.api_rate_limits where clave = 'audit:' || v_miembro::text;
+  v_jm := json_build_object('sub', v_miembro, 'role', 'authenticated', 'aal', 'aal1')::text;
+
+  -- 20.1 Entran 300 y la 301 se rechaza
+  perform set_config('request.jwt.claims', v_jm, true);
+  set local role authenticated;
+  begin
+    for i in 1..300 loop
+      insert into public.audit_log (user_id, action, created_at) values (v_miembro, 'prueba.freno', '2000-01-01');
+    end loop;
+    v := 'entraron';
+  exception when others then v := sqlstate;
+  end;
+  begin
+    insert into public.audit_log (user_id, action) values (v_miembro, 'prueba.freno');
+    v := v || ' / entró';
+  exception when others then get stacked diagnostics w = pg_exception_hint; v := v || ' / ' || sqlstate || ' ' || w;
+  end;
+  reset role;
+  r := r || E'\n' || case when v = 'entraron / 42501 auditoria_limite' then 'OK      ' else 'FALLA   ' end || '20.1  miembro inserta 300 filas y la 301 → entraron / 42501 auditoria_limite · ' || v;
+
+  -- 20.2 created_at lo pone el servidor, no el 2000-01-01 que mandó
+  select count(*) filter (where created_at = now()), count(*) into v_n, v_m
+    from public.audit_log where user_id = v_miembro and action = 'prueba.freno';
+  r := r || E'\n' || case when v_n = 300 and v_m = 300 then 'OK      ' else 'FALLA   ' end || '20.2  las 300 filas llevan el created_at del servidor → 300 de 300 · ' || v_n || ' de ' || v_m;
+
+  -- 20.3 La acción sola no exime: el cliente no puede hacerse pasar por la base
+  v := '';
+  set local role authenticated;
+  foreach v_a in array array['estados.transicion', 'crm.exportar', 'productos.importar'] loop
+    begin
+      insert into public.audit_log (user_id, action) values (v_miembro, v_a);
+      v := v || ' entró';
+    exception when others then v := v || ' ' || sqlstate;
+    end;
+  end loop;
+  reset role;
+  r := r || E'\n' || case when v = ' 42501 42501 42501' then 'OK      ' else 'FALLA   ' end || '20.3  insert directo con una acción exenta y el tope lleno → 42501 42501 42501 ·' || v;
+
+  -- 20.4 La service role no tiene tope
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  begin
+    set local role service_role;
+    insert into public.audit_log (user_id, action, origen) values (v_miembro, 'prueba.freno_servidor', 'servidor');
+    v := 'entró';
+  exception when others then v := sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  r := r || E'\n' || case when v = 'entró' then 'OK      ' else 'FALLA   ' end || '20.4  la service role escribe con el tope del miembro lleno → entró · ' || v;
+
+  -- 20.5 400 transiciones seguidas, con el tope lleno
+  if to_regprocedure('public.aplicar_transicion(text,uuid,text,text)') is null then
+    r := r || E'\nOMITIDO 20.5  transiciones exentas · falta 09c-estados.sql';
+  else
+    create temp table prueba_rls_freno (id uuid primary key default gen_random_uuid(), estado text not null default 'borrador');
+    grant select, insert, update on prueba_rls_freno to authenticated;
+    perform public.estados_registrar('prueba_rls_freno', 'prueba_rls_freno'::regclass);
+    insert into public.estados (entidad, clave, nombre, categoria, inicial, orden) values
+      ('prueba_rls_freno', 'borrador', 'Borrador', 'borrador', true, 1),
+      ('prueba_rls_freno', 'aprobado', 'Aprobado', 'aprobado', false, 2);
+    insert into public.estados_transiciones (entidad, desde, hacia, permiso) values
+      ('prueba_rls_freno', 'borrador', 'aprobado', 'prueba_rls_freno'),
+      ('prueba_rls_freno', 'aprobado', 'borrador', 'prueba_rls_freno');
+    insert into public.roles (name, permissions) values ('prueba-rls-freno', array['prueba_rls_freno']);
+    insert into public.user_roles (user_id, role) values (v_miembro, 'prueba-rls-freno');
+
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      insert into prueba_rls_freno (estado) values ('borrador') returning id into v_id;
+      for i in 1..200 loop
+        perform public.aplicar_transicion('prueba_rls_freno', v_id, 'borrador', 'aprobado');
+        perform public.aplicar_transicion('prueba_rls_freno', v_id, 'aprobado', 'borrador');
+      end loop;
+      v := 'aplicó';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := sqlstate || ' ' || w;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    select count(*) into v_n from public.audit_log where action = 'estados.transicion' and entity = 'prueba_rls_freno';
+    r := r || E'\n' || case when v = 'aplicó' and v_n = 400 then 'OK      ' else 'FALLA   ' end || '20.5  400 transiciones con el tope lleno → aplicó / 400 en auditoría · ' || v || ' / ' || v_n;
+  end if;
+
+  -- 20.6 400 exportaciones seguidas (sin cuentas: un responsable que no existe)
+  if to_regprocedure('public.crm_exportar(text,text,text,text,uuid,text,boolean)') is null then
+    r := r || E'\nOMITIDO 20.6  exportaciones exentas · falta 21c-crm-exportar.sql';
+  else
+    insert into public.modulos_instalacion (slug, activo) values ('crm', true)
+    on conflict (slug) do update set activo = true;
+    insert into public.roles (name, permissions) values ('prueba-rls-freno-crm', array['app_crm', 'exportar_crm']);
+    insert into public.user_roles (user_id, role) values (v_miembro, 'prueba-rls-freno-crm');
+    select count(*) into v_m from public.audit_log where user_id = v_miembro and action = 'crm.exportar';
+
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      for i in 1..400 loop
+        perform public.crm_exportar(p_responsable => gen_random_uuid());
+      end loop;
+      v := 'exportó';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := sqlstate || ' ' || w;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    select count(*) - v_m into v_n from public.audit_log where user_id = v_miembro and action = 'crm.exportar';
+    r := r || E'\n' || case when v = 'exportó' and v_n = 400 then 'OK      ' else 'FALLA   ' end || '20.6  400 exportaciones del crm con el tope lleno → exportó / 400 en auditoría · ' || v || ' / ' || v_n;
+  end if;
+
+  -- 20.7 400 importaciones seguidas (lotes vacíos: cada uno deja su fila)
+  if to_regprocedure('public.productos_importar(jsonb,boolean)') is null then
+    r := r || E'\nOMITIDO 20.7  importaciones exentas · falta 22-catalogo.sql';
+  else
+    insert into public.modulos_instalacion (slug, activo) values ('productos', true)
+    on conflict (slug) do update set activo = true;
+    insert into public.roles (name, permissions) values ('prueba-rls-freno-prod', array['app_productos', 'edit_productos']);
+    insert into public.user_roles (user_id, role) values (v_miembro, 'prueba-rls-freno-prod');
+    select count(*) into v_m from public.audit_log where user_id = v_miembro and action = 'productos.importar';
+
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      for i in 1..400 loop
+        perform public.productos_importar('[]'::jsonb, false);
+      end loop;
+      v := 'importó';
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := sqlstate || ' ' || w;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    select count(*) - v_m into v_n from public.audit_log where user_id = v_miembro and action = 'productos.importar';
+    r := r || E'\n' || case when v = 'importó' and v_n = 400 then 'OK      ' else 'FALLA   ' end || '20.7  400 importaciones del catálogo con el tope lleno → importó / 400 en auditoría · ' || v || ' / ' || v_n;
+  end if;
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('rls.res', current_setting('rls.res') || r, true);

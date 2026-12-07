@@ -491,14 +491,14 @@ describe('supabase/pruebas/rls-simulacion.sql', () => {
     expect(sim.match(/^do \$\$$/gm)?.length).toBe(sim.match(/^end \$\$;$/gm)?.length)
   })
 
-  it('tiene las secciones 0 a 19 y la 0 lee instalador.cuentas_prueba', () => {
-    for (let n = 0; n <= 19; n++) expect(sim).toContain(`-- ============ ${n}) `)
+  it('tiene las secciones 0 a 20 y la 0 lee instalador.cuentas_prueba', () => {
+    for (let n = 0; n <= 20; n++) expect(sim).toContain(`-- ============ ${n}) `)
     expect(bloques.find((b) => b.startsWith('-- ============ 0) '))).toMatch(/from instalador\.cuentas_prueba where rol = 'qa'/)
   })
 
   it('cada sección después de la 0 se niega a correr suelta', () => {
     const secciones = bloques.filter((b) => /^-- ============ [1-9]\d*\) /.test(b))
-    expect(secciones.length).toBe(19)
+    expect(secciones.length).toBe(20)
     for (const s of secciones) expect(s).toMatch(/current_setting\('rls\.txid', true\) is distinct from txid_current\(\)::text then\s+raise exception/)
   })
 
@@ -1081,6 +1081,76 @@ describe('esquema: 21c-crm-exportar (BL-12)', () => {
     expect(verificar).toContain("'crm_exportar exige exportar_crm, sin security definer ni salud, devuelve un jsonb'")
     expect(verificar).toMatch(/or proretset or prorettype <> 'jsonb'::regtype/)
     expect(verificar).toMatch(/position\('has_perm\(''exportar_crm''\)' in prosrc\) = 0\) then 'DIFIERE'/)
+  })
+})
+
+describe('esquema: 02b-auditoria-freno', () => {
+  const sql = archivos.find((x) => x.nombre === '02b-auditoria-freno.sql')!.sql
+  const cuerpo = /function\s+public\.audit_log_freno\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(sql)![1]
+  const exentas = [...cuerpo.matchAll(/when '([\w.]+)' then '(\w+)\\\(([^']*)\\\)'/g)].map((m) => ({ accion: m[1], funcion: m[2], tipos: m[3] }))
+
+  it('02b y 02c van justo después de 02-auditoria.sql', () => {
+    const nombres = archivos.map((x) => x.nombre)
+    const desde = nombres.indexOf('02-auditoria.sql') + 1
+    expect(nombres.slice(desde, desde + 2)).toEqual(['02b-auditoria-freno.sql', '02c-seguridad-resumen.sql'])
+  })
+
+  it('frena solo las filas cliente con sesión, sella created_at y limita a 300 por hora y miembro', () => {
+    expect(sql).toMatch(/create trigger audit_log_freno\s+before insert on public\.audit_log\s+for each row execute function public\.audit_log_freno\(\);/)
+    expect(cuerpo).toMatch(/if new\.origen <> 'cliente' or auth\.uid\(\) is null then\s+return new;\s+end if;\s+new\.created_at := now\(\);/)
+    expect(cuerpo).toMatch(/if public\.rate_limit_hit\('audit:' \|\| auth\.uid\(\)::text, 3600, 300\) then\s+raise exception[^;]*errcode = '42501', hint = 'auditoria_limite'/)
+  })
+
+  it('la exención pide la acción y la función en la pila, no la acción sola', () => {
+    expect(exentas.map((e) => e.accion)).toEqual(['estados.transicion', 'crm.exportar', 'productos.importar'])
+    expect(cuerpo).toMatch(/get diagnostics v_pila = pg_context;/)
+    expect(cuerpo.match(/return new;/g)?.length).toBe(3)
+    expect(cuerpo).toMatch(/if v_pila ~ \([^\n]*\|\| v_firma \|\| ' '\) then\s+return new;/)
+  })
+
+  // Una función nueva que escriba la auditoría con la sesión, o una firma que
+  // cambie, quedaría sujeta al tope sin que nadie lo note
+  it('cada función que escribe auditoría de cliente está en la lista, con su firma', () => {
+    const escriben = archivos.flatMap((a) =>
+      [...a.sql.matchAll(/create or replace function public\.(\w+)\([\s\S]*?\bas \$\$([\s\S]*?)\$\$/gi)]
+        .filter((m) => /insert into public\.audit_log\b/i.test(m[2]) && !/'base'/.test(m[2]))
+        .map((m) => ({ funcion: m[1], archivo: a })))
+    expect(escriben.map((e) => e.funcion).sort()).toEqual(exentas.map((e) => e.funcion).sort())
+    for (const { funcion, archivo } of escriben) {
+      const e = exentas.find((x) => x.funcion === funcion)!
+      const revoca = new RegExp(`revoke execute on function public\\.${funcion}\\(([^)]*)\\)`).exec(archivo.sql)![1]
+      expect(e.tipos, funcion).toBe(revoca.replace(/\s/g, ''))
+      expect(archivo.sql, funcion).toContain(`'${e.accion}'`)
+    }
+  })
+
+  it('la sección 20 de rls-simulacion prueba la 301, la acción suplantada y 400 operaciones de cada función', () => {
+    const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
+    const s20 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 20) '))!
+    expect(s20).toContain('OMITIDO 20    freno de la auditoría · falta 02b-auditoria-freno.sql')
+    for (let n = 1; n <= 7; n++) expect(s20, `20.${n}`).toContain(`'20.${n}  `)
+    expect(s20).toContain('for i in 1..300 loop')
+    expect(s20).toContain('for i in 1..200 loop')
+    expect(s20.match(/for i in 1\.\.400 loop/g)?.length).toBe(2)
+  })
+})
+
+describe('esquema: 02c-seguridad-resumen', () => {
+  const sql = archivos.find((x) => x.nombre === '02c-seguridad-resumen.sql')!.sql
+  const resumen = /function\s+public\.seguridad_resumen\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(sql)![1]
+  const claves = (s: string) => [...s.matchAll(/^ {4}'(\w+)', /gm)].map((m) => m[1])
+
+  it('conserva las claves de la v2, añade las cinco del inventario y no trae las del portal', () => {
+    const v2 = /function\s+public\.seguridad_resumen\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(archivos.find((x) => x.nombre === '02-auditoria.sql')!.sql)![1]
+    expect(claves(resumen)).toEqual([...claves(v2), 'grants_anon', 'politicas_true', 'buckets_publicos', 'storage_select_anon', 'invoker_ejecutables_anon'])
+    expect(resumen).not.toMatch(/leads_24h|svc_/)
+    expect(resumen.match(/policyname = 'exigir_mfa'\s+and pp\.permissive = 'RESTRICTIVE'/g)?.length).toBe(2)
+  })
+
+  it('verificar.sql comprueba la v3 y su inventario', () => {
+    const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+    expect(verificar).toContain("'seguridad_resumen v3, solo de la service role, sin nada abierto fuera de lo aceptado'")
+    expect(verificar).toContain('falta 02c-seguridad-resumen.sql')
   })
 })
 
