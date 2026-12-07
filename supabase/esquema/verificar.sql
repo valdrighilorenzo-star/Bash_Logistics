@@ -503,7 +503,7 @@ inventario_datos as (
            false, false, '')))[1]::text end as estados,
     case when not (select existe from hay_inventario) then null
          else (xpath('/table/row/t/text()', query_to_xml(
-           'select string_agg(t.desde || ''>'' || t.hacia || '':'' || t.permiso, '','' order by t.desde) as t
+           'select string_agg(t.desde || ''/'' || t.hacia || '':'' || t.permiso, '','' order by t.desde) as t
               from public.estados_transiciones t where t.entidad = ''inventario_documento''',
            false, false, '')))[1]::text end as transiciones,
     case when not (select existe from hay_inventario) then null
@@ -711,7 +711,7 @@ inventario_34 as (
   union all
   select 'transiciones: ' || coalesce((select transiciones from inventario_datos), 'ninguna')
   where (select transiciones from inventario_datos)
-        is distinct from 'borrador>publicado:publicar_inventario,publicado>anulado:publicar_inventario'
+        is distinct from 'borrador/publicado:publicar_inventario,publicado/anulado:publicar_inventario'
   union all
   select 'falta zy_estados_guardia en inventario_documentos'
   where not exists (select 1 from pg_trigger g
