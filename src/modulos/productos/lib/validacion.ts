@@ -1,7 +1,7 @@
 import { validarImporte } from '../../../lib/moneda'
 import { leerCodigo } from './codigo'
 import { leerDecimal } from './numeros'
-import type { Producto, TipoImpuesto, TipoProducto, Tratamiento } from './tipos'
+import type { Producto, Seguimiento, TipoImpuesto,TipoProducto, Tratamiento } from './tipos'
 
 // Validación en el navegador con las reglas de 22-catalogo.sql, para avisar
 // antes de escribir. La base vuelve a comprobarlo todo.
@@ -17,6 +17,8 @@ export type FormProducto = {
   impuesto: string
   precio: string
   descripcion: string
+  // Solo con Existencias activo; sin él no se escribe
+  seguimiento?: Seguimiento
 }
 
 // Lo que se escribe en productos; sin codigo en un alta, lo pone la serie
@@ -31,6 +33,7 @@ export type DatosProducto = {
   unidad_base: string
   impuesto: string
   precio_lista: string | null
+  seguimiento?: Seguimiento
 }
 
 export type CampoProducto = 'codigo' | 'nombre' | 'unidad_base' | 'impuesto' | 'precio' | 'descripcion'
@@ -75,6 +78,7 @@ export function validarProducto(
     precio_lista: precio.valor,
   }
   if (codigo.codigo !== null) datos.codigo = codigo.codigo
+  if (f.seguimiento !== undefined) datos.seguimiento = f.seguimiento
   return { ok: true, datos }
 }
 
@@ -99,7 +103,7 @@ export function mismoImporte(a: number | string | null | undefined, b: number | 
 export function cambiosProducto(p: Producto, d: DatosProducto): Record<string, unknown> {
   const cambios: Record<string, unknown> = {}
   const comparar: (keyof DatosProducto & keyof Producto)[] = [
-    'codigo', 'nombre', 'descripcion', 'tipo', 'vendible', 'comprable', 'categoria_id', 'unidad_base', 'impuesto',
+    'codigo', 'nombre', 'descripcion', 'tipo', 'vendible', 'comprable', 'categoria_id', 'unidad_base', 'impuesto', 'seguimiento',
   ]
   for (const k of comparar) if (d[k] !== undefined && d[k] !== p[k]) cambios[k] = d[k]
   if (!mismoImporte(p.precio_lista, d.precio_lista)) {

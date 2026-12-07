@@ -19,6 +19,15 @@ export function hoyBogota(ahora: Date = new Date()): string {
   return ahora.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 }
 
+/** Hoy en la zona de la instalación; sin zona válida, el de Bogotá. */
+export function hoyEnZona(zona: string | null | undefined, ahora: Date = new Date()): string {
+  try {
+    return zona ? ahora.toLocaleDateString('en-CA', { timeZone: zona }) : hoyBogota(ahora)
+  } catch {
+    return hoyBogota(ahora)
+  }
+}
+
 /** Medianoche local de una fecha civil; null si no es una fecha. */
 export function civilADate(civil: string | null | undefined): Date | null {
   const p = partesCivil(civil)

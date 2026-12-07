@@ -28,6 +28,7 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.18b — Herramientas internas del proyecto.
 - 0.7.19 — Documentación interna del proyecto.
 - 0.7.20 — Existencias: importar saldos iniciales sin permiso para ver costos ignora la columna de costo y lo avisa; el kardex ya no mezcla los datos de un producto con los del anterior al cambiar rápido entre ellos; «1 línea» y «1 fila» en singular. En toda la aplicación, un importe negativo se escribe con el signo delante de la moneda («-COP $ 1.000»).
+- 0.7.21 — Inventario y Administración: con Existencias activo, cada producto indica si se sigue por lote o por serie (no cambia una vez que tiene movimientos) y su ficha lleva a sus existencias. Nueva pestaña Cierre en Administración: muestra la fecha hasta la que el periodo está cerrado y su historial; solo un administrador la mueve, y reabrir un periodo pide un motivo.
 
 ## 0.2 — CRM nativo (2026-11-09)
 

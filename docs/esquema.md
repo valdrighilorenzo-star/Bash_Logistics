@@ -1,6 +1,6 @@
 # Convenciones de esquema
 
-Reglas que debe cumplir toda tabla nueva de un módulo en `supabase/esquema`. Las funciones están en `00b-contrato-tabla.sql`; las vigilan `src/lib/__tests__/contrato-tabla.test.ts` (sin base de datos), las comprobaciones 15 y 16 de `verificar.sql` y la sección 16 de `supabase/pruebas/rls-simulacion.sql`. La numeración y los estados de los documentos están en `09b-numeracion.sql` y `09c-estados.sql`; los vigilan `src/lib/__tests__/numeracion-estados.test.ts`, las comprobaciones 17 y 18 y las secciones 17 y 18. La unidad y el factor de las líneas que cuentan productos están en `22-catalogo.sql` (comprobaciones 19 a 26 y sección 19).
+Reglas que debe cumplir toda tabla nueva de un módulo en `supabase/esquema`. Las funciones están en `00b-contrato-tabla.sql`; las vigilan `src/lib/__tests__/contrato-tabla.test.ts` (sin base de datos), las comprobaciones 15 y 16 de `verificar.sql` y la sección 16 de `supabase/pruebas/rls-simulacion.sql`. La numeración y los estados de los documentos están en `09b-numeracion.sql` y `09c-estados.sql`; los vigilan `src/lib/__tests__/numeracion-estados.test.ts`, las comprobaciones 17 y 18 y las secciones 17 y 18. La unidad y el factor de las líneas que cuentan productos están en `22-catalogo.sql` (comprobaciones 19 a 26 y sección 19). La fecha de bloqueo está en `09d-bloqueo.sql` (comprobación 29 y sección 21) y el libro de existencias en `24-inventario.sql` (comprobaciones 30 a 42 y sección 22).
 
 ## Contrato base de tabla (PP-DEC-23)
 
@@ -20,8 +20,8 @@ Toda tabla de negocio de un módulo lleva estas columnas y el trigger `zz_contra
 - `creado_via` describe el canal; no es una garantía de seguridad: un miembro puede declarar `importacion`.
 - No se llama `origen`: en el CRM `origen` es el canal de captación de una cuenta.
 - El archivo del módulo, después de crear la tabla, llama a `select public.contrato_aplicar('public.<tabla>');`. La función añade las columnas que falten con su valor por defecto, comprueba el tipo de las que ya estaban y pone el trigger. Solo la ejecuta el dueño de la base (el instalador).
-- Una tabla puede omitir `created_by` (tiene su propia columna de autor) o `archivado_en` (no se archiva) con `contrato_aplicar('public.<tabla>', array['created_by'])`; el motivo se anota en `PARCIALES` de la prueba. Hoy: `crm_actividades` (autor en `autor_id`; una actividad se borra, no se archiva) y `productos_conversiones` (una conversión se quita, no se archiva).
-- Exentas, con su motivo en `EXENTAS` de la prueba: historial, registros de acceso, configuración y datos que solo escriben funciones propias. Hoy: `crm_campos_def`, `crm_cambios`, `crm_vinculos_externos`, `crm_salud`, `crm_consentimientos`, `crm_accesos_salud`, `productos_cambios` y `productos_lineas`.
+- Una tabla puede omitir `created_by` (tiene su propia columna de autor) o `archivado_en` (no se archiva) con `contrato_aplicar('public.<tabla>', array['created_by'])`; el motivo se anota en `PARCIALES` de la prueba. Hoy: `crm_actividades` (autor en `autor_id`; una actividad se borra, no se archiva), `productos_conversiones` (una conversión se quita, no se archiva) y, sin `archivado_en`, los documentos, líneas, costos de líneas, lotes y niveles de Existencias.
+- Exentas, con su motivo en `EXENTAS` de la prueba: historial, registros de acceso, configuración y datos que solo escriben funciones propias. Hoy: `crm_campos_def`, `crm_cambios`, `crm_vinculos_externos`, `crm_salud`, `crm_consentimientos`, `crm_accesos_salud`, `productos_cambios`, `productos_lineas`, `inventario_movimientos`, `inventario_movimientos_valor`, `inventario_saldos` e `inventario_costos`.
 - Un historial por trigger no anota `updated_by` ni `creado_via` como campos cambiados.
 - Las tablas del núcleo (00 a 09) no entran en el contrato.
 
@@ -109,4 +109,27 @@ La función (`22-catalogo.sql`, solo la ejecuta el dueño) añade lo que falte, 
 - Lo que el cliente mande en las copias se ignora; en un cambio solo se recalcula lo que depende de lo que cambió. Si cambia el producto, la unidad y la clase que no cambian en el mismo `update` se toman del producto nuevo. La unidad base y la clase del propio producto valen aunque estén archivadas.
 - El factor es 1 o más, o el inverso de un entero (`0.001` sí, `0.083333` no): la unidad base es la menor en la que se cuenta el producto y así todo factor guardado es exacto.
 - La unidad base de un producto no cambia si tiene conversiones, precio de lista o líneas en cualquier tabla registrada; su código tampoco cambia con líneas. Una línea nueva y un cambio de unidad base o de código no se cruzan: el trigger de la línea toma un bloqueo compartido por producto y el cambio de unidad uno exclusivo (un `for share` no sirve aquí: exige la política de update de `productos`, que no tiene quien escribe una línea).
-- Una tabla con llave hacia `productos(id)` sin pasar por la función la detectan la comprobación 24 de `verificar.sql` y `esquema.test.ts`.
+- Una tabla con llave hacia `productos(id)` sin pasar por la función la detectan la comprobación 24 de `verificar.sql` y `esquema.test.ts`, salvo las de la lista cerrada `NO_LINEAS` (ver «Libro de existencias»).
+
+## Fecha de bloqueo (PP-DEC-37)
+
+La fecha de bloqueo es el último día cerrado: nada se publica ni se anula con fecha igual o anterior, tampoco un administrador. Es del núcleo (`09d-bloqueo.sql`), no de un módulo.
+
+- `bloqueos` es un historial de solo inserción: la vigente es la fila de mayor `id` de su ámbito. Mover la fecha, hacia delante o hacia atrás (reabrir), es insertar otra fila con motivo de 3 a 300 caracteres; autor y hora los pone el trigger `bloqueos_sellar`. Sin filas no hay bloqueo.
+- La lee todo miembro, la inserta un administrador (Administración → Cierre) y nadie de la API la cambia ni la borra, tampoco la service role. No admite una fecha futura.
+- Todo lo que publique o anule un documento con fecha llama `perform public.bloqueo_exigir(fecha, 'global');` en su transacción, antes de escribir. Falla con la pista `bloqueo_periodo`, también con fecha nula. `bloqueo_fecha('global')` devuelve la vigente para las pantallas.
+- Cerrar y publicar no se cruzan: `bloqueo_exigir` toma un bloqueo asesor compartido hasta el fin de la transacción y `bloqueos_sellar` el exclusivo de la misma llave.
+- Solo existe el ámbito `global`; el de impuestos lo añade Facturación en un `09e`.
+
+## Libro de existencias
+
+Las existencias se mueven solo por documentos publicados (`24-inventario.sql`; diseño en `docs/modulos/inventario.md`).
+
+- **Movimiento** (`inventario_movimientos`): una cantidad en unidad base que va de una ubicación (`desde_id`) a otra (`hacia_id`). Las ubicaciones son las bodegas internas y tres virtuales del sistema: proveedor, cliente y ajuste. Nace de una línea (`linea_id`) al publicar. El libro es de solo inserción, también para el dueño y la service role (`inventario_libro_inmutable`).
+- **Saldo** (`inventario_saldos`): cantidad por producto, bodega interna y lote, materializada en la misma transacción que el movimiento. Es siempre la suma del libro (comprobación 36).
+- **Costo** (`inventario_costos`, `inventario_movimientos_valor`, `inventario_lineas_costos`): promedio ponderado por producto, global, en orden de registro (no de fecha) y sin reproceso. Vive en tablas aparte con RLS `ver_costos`, no en columnas ocultas.
+- **Reverso**: anular no borra ni edita; escribe el movimiento inverso, con la fecha del documento original y `revierte_id`. Cada movimiento se revierte una sola vez.
+- Solo `inventario_publicar` e `inventario_anular` (definer) escriben libro, saldos, costos y lotes, a través de `inventario_aplicar`. La API no tiene `update` sobre el estado del documento.
+- Orden de bloqueo, siempre el mismo: documento, líneas, bodegas y productos, costos por `producto_id`, lotes y saldos, con `lock_timeout` de 3 s. Nada se lee para calcular antes de tener su fila bloqueada.
+- **`NO_LINEAS`**: `inventario_lotes`, `inventario_movimientos`, `inventario_saldos`, `inventario_costos` e `inventario_niveles` tienen llave a `productos(id)` sin ser líneas: guardan la cantidad en unidad base y un reverso de un producto archivado tiene que poder escribirse. La lista es cerrada y vive en `verificar.sql` y en `esquema.test.ts`.
+- **`22-catalogo.sql` no se reejecuta después de `24-inventario.sql`.** Su bloque final no conoce `NO_LINEAS` y aborta. El instalador no lo reejecuta (salta lo ya aplicado por su sha256); no se pega a mano en el SQL Editor una concatenación de `22-catalogo.sql` sobre una base con Existencias instalado.

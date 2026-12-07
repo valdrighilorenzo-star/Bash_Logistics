@@ -3,7 +3,7 @@ import { ruta } from './categorias'
 import { traducirError } from './errores'
 import { esUuid } from './filtros'
 import { fmtCantidad } from './numeros'
-import { nombreTipo, type Cambio, type Catalogos, type ClaseImpuesto } from './tipos'
+import { nombreSeguimiento, nombreTipo, type Cambio, type Catalogos, type ClaseImpuesto } from './tipos'
 
 // Reglas puras de las pantallas de Productos.
 
@@ -64,6 +64,7 @@ const ETIQUETAS: Record<string, string> = {
   categoria_id: 'Categoría',
   unidad_base: 'Unidad base',
   impuesto: 'Impuesto',
+  seguimiento: 'Seguimiento',
 }
 
 function valor(campo: string, v: unknown, c: Catalogos): string {
@@ -80,6 +81,8 @@ function valor(campo: string, v: unknown, c: Catalogos): string {
       return nombreImpuesto(c, String(v))
     case 'tipo':
       return nombreTipo(String(v))
+    case 'seguimiento':
+      return nombreSeguimiento(String(v))
     case 'descripcion': {
       const s = String(v)
       return s.length > 80 ? s.slice(0, 79) + '…' : s

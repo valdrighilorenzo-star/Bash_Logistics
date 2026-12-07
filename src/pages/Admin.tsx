@@ -11,6 +11,7 @@ import { useTitulo } from '../lib/useTitulo'
 import type { Permission } from '../types'
 
 const AuditTab = lazy(() => import('./admin/AuditTab'))
+const CierreTab = lazy(() => import('./admin/CierreTab'))
 const ConnectorsTab = lazy(() => import('./admin/ConnectorsTab'))
 const InstalacionTab = lazy(() => import('./admin/InstalacionTab'))
 const MembersTab = lazy(() => import('./admin/MembersTab'))
@@ -22,7 +23,7 @@ const WidgetsTab = lazy(() => import('./admin/WidgetsTab'))
 
 // Pestañas del núcleo; cada módulo activo y visible suma las de su
 // src/modulos/<slug>/rutas.tsx (pestanasAdmin).
-type TabId = 'widgets' | 'connectors' | 'members' | 'roles' | 'uso' | 'instalacion' | 'modulos' | 'registro' | 'novedades'
+type TabId = 'widgets' | 'connectors' | 'members' | 'roles' | 'uso' | 'instalacion' | 'modulos' | 'cierre' | 'registro' | 'novedades'
 
 // Quién ve cada sección: un permiso, solo admin o cualquiera que entre (la
 // ruta ya exige al menos uno de los permisos de administración)
@@ -42,6 +43,8 @@ const TABS: { id: TabId; label: string; grupo: string; acceso: Acceso }[] = [
   // Datos de la empresa, logos y tema; módulos en solo lectura (N-4)
   { id: 'instalacion', label: 'Instalación', grupo: 'Sistema', acceso: 'admin' },
   { id: 'modulos', label: 'Módulos', grupo: 'Sistema', acceso: 'admin' },
+  // Fecha de bloqueo del núcleo (09d-bloqueo.sql)
+  { id: 'cierre', label: 'Cierre', grupo: 'Sistema', acceso: 'admin' },
   { id: 'registro', label: 'Registro', grupo: 'Sistema', acceso: 'admin' },
   { id: 'novedades', label: 'Novedades', grupo: 'Novedades', acceso: 'todos' },
 ]
@@ -103,6 +106,7 @@ export default function Admin() {
             {activa.id === 'uso' && <UsoTab />}
             {activa.id === 'instalacion' && <InstalacionTab />}
             {activa.id === 'modulos' && <ModulosTab />}
+            {activa.id === 'cierre' && <CierreTab />}
             {activa.id === 'registro' && <AuditTab />}
             {activa.id === 'novedades' && <NovedadesTab />}
             {deModulos.filter((p) => p.id === activa.id).map((p) => (

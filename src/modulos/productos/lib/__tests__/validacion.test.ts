@@ -58,6 +58,17 @@ describe('formulario de producto', () => {
     expect(mismoImporte(null, '0')).toBe(false)
   })
 
+  it('seguimiento: sin Existencias no se manda; con él, solo si cambia; sus errores van junto al campo', () => {
+    const r = validarProducto({ ...FORM, codigo: 'AB-12', precio: '10.000', seguimiento: 'lote' }, { nuevo: false, moneda: 'COP' })
+    if (!r.ok) throw new Error('debería validar')
+    expect(cambiosProducto({ ...PRODUCTO, seguimiento: 'ninguno' }, r.datos)).toEqual({ seguimiento: 'lote' })
+    expect(cambiosProducto({ ...PRODUCTO, seguimiento: 'lote' }, r.datos)).toEqual({})
+    const sin = validarProducto({ ...FORM, seguimiento: undefined }, { nuevo: true, moneda: 'COP' })
+    expect(sin.ok && 'seguimiento' in sin.datos).toBe(false)
+    expect(campoDeError({ code: '23514', hint: 'inventario_seguimiento_fijo' })).toBe('seguimiento')
+    expect(campoDeError({ code: '23514', hint: 'inventario_tipo_fijo' })).toBe('tipo')
+  })
+
   it('catálogos: unidad, categoría y clase de impuesto', () => {
     expect(validarUnidad({ clave: 'caja', nombre: 'Caja', simbolo: '', decimales: '0' })).toEqual([])
     expect(validarUnidad({ clave: 'Caja', nombre: '', simbolo: 'x'.repeat(11), decimales: '7' })).toHaveLength(4)

@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Dialogo, { BotonCancelar } from '../../../components/Dialogo'
 import FichaExistente from '../../../components/FichaExistente'
+import { useInstalacion } from '../../../context/InstalacionContext'
 import { AltaDistinta } from '../../../lib/altasErrores'
 import { useIdAlta } from '../../../lib/idAlta'
 import { aplanar, opcionesArbol } from '../lib/categorias'
 import { leerCodigo } from '../lib/codigo'
 import { campoDeError, crearProducto, editarProducto, traducirError } from '../lib/datos'
 import { aTextoComa } from '../lib/numeros'
-import { TIPOS_PRODUCTO, type Catalogos, type Producto, type TipoProducto } from '../lib/tipos'
+import { SEGUIMIENTOS, TIPOS_PRODUCTO, type Catalogos, type Producto, type Seguimiento, type TipoProducto } from '../lib/tipos'
 import { cambiosProducto, validarProducto, type CampoProducto, type FormProducto as Estado } from '../lib/validacion'
 import { nombreUnidad, textoClase } from '../lib/vistas'
 
-type Campo = CampoProducto | 'categoria_id'
+type Campo = CampoProducto | 'categoria_id' | 'tipo' | 'seguimiento'
 
 function inicial(p: Producto | null, c: Catalogos): Estado {
   const predeterminada = c.impuestos.find((i) => i.predeterminado && !i.archivado_en)?.clave ?? ''
@@ -26,6 +27,7 @@ function inicial(p: Producto | null, c: Catalogos): Estado {
     impuesto: p?.impuesto ?? predeterminada,
     precio: aTextoComa(p?.precio_lista ?? null),
     descripcion: p?.descripcion ?? '',
+    seguimiento: p?.seguimiento ?? 'ninguno',
   }
 }
 
@@ -46,6 +48,7 @@ export default function FormProducto({
   onClose: () => void
   onGuardado: (p: Producto) => void
 }) {
+  const conExistencias = useInstalacion().tieneModulo('inventario')
   const [f, setF] = useState<Estado>(() => inicial(producto, catalogos))
   const original = useRef(JSON.stringify(f))
   const [errores, setErrores] = useState<Partial<Record<Campo, string>>>({})
@@ -78,7 +81,7 @@ export default function FormProducto({
 
   async function enviar(e: FormEvent) {
     e.preventDefault()
-    const r = validarProducto(f, { nuevo: !producto, moneda })
+    const r = validarProducto({ ...f, seguimiento: conExistencias ? f.seguimiento : undefined }, { nuevo: !producto, moneda })
     if (!r.ok) {
       setErrores(r.errores)
       return
@@ -154,7 +157,21 @@ export default function FormProducto({
               </option>
             ))}
           </select>
+          {aviso('tipo')}
         </label>
+        {conExistencias && (
+          <label>
+            <span>Seguimiento</span>
+            <select value={f.seguimiento} onChange={(e) => set('seguimiento', e.target.value as Seguimiento)}>
+              {SEGUIMIENTOS.map((s) => (
+                <option key={s.valor} value={s.valor}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            {aviso('seguimiento')}
+          </label>
+        )}
         <div className="prod-marcas">
           <label>
             <input type="checkbox" checked={f.vendible} onChange={(e) => set('vendible', e.target.checked)} />

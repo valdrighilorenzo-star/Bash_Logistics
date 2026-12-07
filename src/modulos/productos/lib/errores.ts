@@ -59,6 +59,10 @@ export const PISTAS: Record<string, string> = {
   productos_importar_nombre: 'Ya existe un producto con ese nombre; pon su código.',
   productos_conversion_repetida: 'Una unidad alterna va una sola vez.',
   productos_impuesto_no_existe: 'La clase de impuesto no existe.',
+  // Guardas de 24-inventario.sql sobre productos
+  inventario_seguimiento_fijo: 'El seguimiento no cambia: el producto ya tiene movimientos.',
+  inventario_tipo_fijo: 'El tipo no cambia: el producto ya tiene movimientos.',
+  inventario_con_existencias: 'El producto no se archiva mientras tenga existencias.',
 }
 
 type ErrorPg = { code?: unknown; hint?: unknown }
@@ -121,7 +125,7 @@ export function errorDeFila(e: { pista?: unknown; mensaje?: unknown }): string {
 }
 
 /** Campo del formulario al que se refiere un error de la base, para mostrarlo junto a él. */
-export function campoDeError(err: unknown): 'codigo' | 'unidad_base' | 'impuesto' | 'precio' | 'categoria_id' | null {
+export function campoDeError(err: unknown): 'codigo' | 'unidad_base' | 'impuesto' | 'precio' | 'categoria_id' | 'tipo' | 'seguimiento' | null {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ErrorPg
   const hint = typeof e.hint === 'string' ? e.hint : ''
   const code = typeof e.code === 'string' ? e.code : ''
@@ -130,5 +134,7 @@ export function campoDeError(err: unknown): 'codigo' | 'unidad_base' | 'impuesto
   if (hint.startsWith('productos_impuesto') || hint === 'productos_sin_impuesto') return 'impuesto'
   if (hint === 'productos_moneda') return 'precio'
   if (hint === 'productos_categoria_archivada') return 'categoria_id'
+  if (hint === 'inventario_tipo_fijo') return 'tipo'
+  if (hint === 'inventario_seguimiento_fijo') return 'seguimiento'
   return null
 }

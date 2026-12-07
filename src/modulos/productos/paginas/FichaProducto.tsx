@@ -7,9 +7,11 @@ import Pestanas, { PanelPestana } from '../../../components/Pestanas'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useInstalacion } from '../../../context/InstalacionContext'
+import { modulosVisibles } from '../../../lib/modulos'
 import { ruta } from '../lib/categorias'
 import { archivarProducto, borrarProducto, leerConversiones, leerHistorial, leerPersonas, leerProducto, traducirError, type Persona } from '../lib/datos'
-import { nombreTipo, type Cambio, type Catalogos, type Conversion, type Producto } from '../lib/tipos'
+import { nombreSeguimiento, nombreTipo, type Cambio, type Catalogos, type Conversion, type Producto } from '../lib/tipos'
 import { describirCambio, errorIdFicha, errorLecturaFicha, fmtFechaHora, fmtPrecio, nombreUnidad, PESTANAS_FICHA, PRODUCTO_NO_EXISTE, textoClase, type PestanaFicha } from '../lib/vistas'
 import FormProducto from './FormProducto'
 import UnidadesProducto from './UnidadesProducto'
@@ -17,11 +19,12 @@ import { useCatalogos } from './useCatalogos'
 
 const ID_BASE = 'prod-ficha'
 
-export function DatosProducto({ producto: p, catalogos: c }: { producto: Producto; catalogos: Catalogos }) {
+export function DatosProducto({ producto: p, catalogos: c, conSeguimiento }: { producto: Producto; catalogos: Catalogos; conSeguimiento?: boolean }) {
   const unidad = nombreUnidad(c, p.unidad_base)
   const filas: [string, ReactNode][] = [
     ['Código', p.codigo],
     ['Tipo', nombreTipo(p.tipo)],
+    ...(conSeguimiento ? [['Seguimiento', nombreSeguimiento(p.seguimiento ?? 'ninguno')] as [string, ReactNode]] : []),
     ['Se vende', p.vendible ? 'Sí' : 'No'],
     ['Se compra', p.comprable ? 'Sí' : 'No'],
     ['Categoría', p.categoria_id ? ruta(c.categorias, p.categoria_id) : null],
@@ -155,6 +158,8 @@ type VistaProps = {
   activa: PestanaFicha
   puedeEditar: boolean
   esAdmin: boolean
+  // Existencias activo y con app_inventario
+  verExistencias?: boolean
   // Sin catálogos el formulario no tiene unidades ni impuestos que ofrecer
   sinCatalogos?: boolean
   alCambiar: (p: PestanaFicha) => void
@@ -197,6 +202,11 @@ export function FichaProductoVista(p: VistaProps) {
         <Link to="/productos" className="btn-ghost">
           Productos
         </Link>
+        {p.verExistencias && (
+          <Link to={`/inventario/productos/${p.producto.id}`} className="btn-ghost">
+            Ver existencias
+          </Link>
+        )}
         {p.puedeEditar && (
           <>
             <button type="button" className="btn-ghost" disabled={p.sinCatalogos} onClick={p.alEditar}>
@@ -234,6 +244,10 @@ export default function FichaProducto() {
   const { catalogos, cargados, error: errorCatalogos, moneda, recargar: recargarCatalogos } = useCatalogos()
   const esAdmin = !!profile?.roles.includes('admin')
   const puedeEditar = hasPerm('edit_productos')
+  const { activos, tieneModulo } = useInstalacion()
+  const conExistencias = tieneModulo('inventario')
+  // Módulo activo y con app_inventario, la misma regla del menú
+  const verExistencias = modulosVisibles(profile?.roles ?? null, profile?.permissions ?? null, activos).some((m) => m.slug === 'inventario')
 
   const recargarConversiones = useCallback(
     () =>
@@ -300,7 +314,7 @@ export default function FichaProducto() {
       <SkeletonLineas n={6} />
     )
   } else if (producto) {
-    if (activa === 'datos') panel = <DatosProducto producto={producto} catalogos={catalogos} />
+    if (activa === 'datos') panel = <DatosProducto producto={producto} catalogos={catalogos} conSeguimiento={conExistencias} />
     else if (activa === 'unidades')
       panel = (
         <UnidadesProducto
@@ -330,6 +344,7 @@ export default function FichaProducto() {
         activa={activa}
         puedeEditar={puedeEditar}
         esAdmin={esAdmin}
+        verExistencias={verExistencias}
         sinCatalogos={!cargados}
         alCambiar={setActiva}
         alEditar={() => setEditando(true)}

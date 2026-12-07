@@ -6,7 +6,8 @@ export type Numero = number | string
 
 export type TipoDocumento = 'entrada' | 'salida' | 'traslado' | 'conteo'
 export type EstadoDocumento = 'borrador' | 'publicado' | 'anulado'
-export type Seguimiento = 'ninguno' | 'lote' | 'serie'
+import type { Seguimiento } from '../../productos/lib/tipos'
+export type { Seguimiento }
 
 /** Líneas por documento (inventario_aplicar e inventario_importar_conteo). */
 export const TOPE_LINEAS = 500

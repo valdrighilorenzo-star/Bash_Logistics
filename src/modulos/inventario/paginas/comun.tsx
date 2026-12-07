@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink } from 'react-router'
 import { useInstalacion } from '../../../context/InstalacionContext'
 import { useAvisos } from '../../../context/AvisosContext'
-import { hoyBogota } from '../../../lib/fechas'
+import { hoyEnZona } from '../../../lib/fechas'
 import type { Unidad } from '../../productos/lib/tipos'
 import { leerBodegas, traducirError } from '../lib/datos'
 import type { Bodega } from '../lib/tipos'
@@ -40,12 +40,7 @@ export function opcionesBodega(bodegas: Bodega[], neutra = 'Bodega: todas') {
 
 /** Hoy en la zona horaria de la instalación (AAAA-MM-DD). */
 export function useHoy(): string {
-  const zona = useInstalacion().instalacion?.zona_horaria
-  try {
-    return zona ? new Date().toLocaleDateString('en-CA', { timeZone: zona }) : hoyBogota()
-  } catch {
-    return hoyBogota()
-  }
+  return hoyEnZona(useInstalacion().instalacion?.zona_horaria)
 }
 
 export function useBodegas() {

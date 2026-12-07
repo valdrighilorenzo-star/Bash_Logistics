@@ -29,3 +29,19 @@ El código, la interfaz y los documentos usan el término canónico. La columna 
 | Porcentaje (de la clase) | La tarifa de una clase de impuesto, copiada en cada línea al crearse | tarifa_pct |
 | Precio de lista | Precio general de venta del producto por unidad base, en la moneda base, sin IVA | precio base, PVP |
 | Línea | Fila de un documento o movimiento que cuenta un producto en una unidad, con sus copias congeladas | renglón, detalle (en el código) |
+| Existencias | El módulo `inventario` y la cantidad de un producto en una bodega | stock; «Inventario» para este módulo (es el nombre en pantalla de Productos) |
+| Bodega | Lugar interno donde hay existencias | almacén (en el código), depósito |
+| Ubicación virtual | Proveedores, Clientes o Ajustes: el otro extremo de un movimiento que entra o sale de la empresa | bodega virtual en pantalla |
+| Documento de existencias | Entrada, salida, traslado o ajuste por conteo | comprobante, nota |
+| Publicar | Pasar un documento de borrador a publicado: crea sus movimientos | confirmar, contabilizar |
+| Anular | Revertir un documento publicado con movimientos inversos; no borra nada | eliminar, cancelar |
+| Movimiento | Fila del libro: una cantidad de un producto que va de una ubicación a otra | transacción |
+| Libro de movimientos | Todos los movimientos, de solo inserción | log |
+| Saldo | Cantidad por producto, bodega y lote | stock, existencia (para la fila) |
+| Kardex | Movimientos de un producto con su saldo acumulado y su costo | tarjeta |
+| Seguimiento | Si el producto se cuenta sin más, por lote o por serie | trazabilidad (en el código) |
+| Lote | Grupo de unidades de un producto con un código y vencimiento opcional | partida |
+| Serie | Código de una unidad individual; es un lote de cantidad 1 | serial, número de serie (en el código) |
+| Costo promedio | Valor de las existencias de un producto dividido entre su cantidad | costo unitario (es del movimiento) |
+| Fecha de bloqueo | Último día cerrado: nada se publica ni se anula con fecha igual o anterior | cierre contable (es BL-69b) |
+| Mínimo y máximo | Niveles por producto y bodega que marcan la lista de saldos | punto de pedido |
