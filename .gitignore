@@ -20,5 +20,5 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
-# Hilos del canal con Codex (registro local, PP-DEC-29)
-docs/ia/hilos/
+# Órdenes, informes e hilos de agentes (registro local, PP-DEC-29)
+docs/ia/
