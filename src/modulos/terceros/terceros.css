@@ -1,0 +1,110 @@
+/* Terceros: solo lo que no da el shell. Tabla en escritorio, tarjetas en móvil */
+.ter-tarjetas {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ter-tarjeta {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.ter-tarjeta a {
+  font-weight: 600;
+}
+.ter-tarjeta-linea {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ter-fila {
+  cursor: pointer;
+}
+.ter-documento {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ter-mas {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+.ter-acciones,
+.ter-botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ter-acciones {
+  margin: 12px 0;
+}
+.ter-form {
+  display: grid;
+  gap: 10px;
+}
+.ter-form label {
+  display: grid;
+  gap: 4px;
+}
+.ter-form .ter-opciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.ter-form .ter-opciones label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ter-linea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ter-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ter-lista > li {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+}
+.ter-notas {
+  white-space: pre-wrap;
+}
+.ter-datos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+}
+.ter-datos dt {
+  color: var(--text-muted);
+}
+.ter-datos dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .ter-tabla {
+    display: none;
+  }
+  .ter-tarjetas {
+    display: block;
+  }
+  .ter-datos {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .ter-datos dd {
+    margin-bottom: 8px;
+  }
+}

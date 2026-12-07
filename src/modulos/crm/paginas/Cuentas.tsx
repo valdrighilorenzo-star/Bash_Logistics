@@ -192,6 +192,15 @@ export default function Cuentas() {
   const filtros = desdeParametros(params)
   const clave = aParametros(filtros).toString()
   const [busqueda, setBusqueda] = useState(filtros.q)
+  // Atrás y Adelante del navegador cambian q sin pasar por el buscador: el campo se
+  // resincroniza, salvo cuando la URL trae lo que el propio buscador envió (así no
+  // se pisa lo que se está tecleando)
+  const qEnviada = useRef(filtros.q)
+  useEffect(() => {
+    if (filtros.q === qEnviada.current) return
+    qEnviada.current = filtros.q
+    setBusqueda(filtros.q)
+  }, [filtros.q])
   const [cuentas, setCuentas] = useState<Cuenta[] | null>(null)
   const [total, setTotal] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -216,7 +225,7 @@ export default function Cuentas() {
   // Búsqueda con espera de 200 ms antes de ir a la URL
   useEffect(() => {
     if (busqueda === filtros.q) return
-    const t = setTimeout(() => cambiar({ ...filtros, q: busqueda }), 200)
+    const t = setTimeout(() => { qEnviada.current = busqueda; cambiar({ ...filtros, q: busqueda }) }, 200)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busqueda])

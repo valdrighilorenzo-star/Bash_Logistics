@@ -90,6 +90,8 @@ describe('campos de texto sin datos heredados', () => {
       'src/pages/admin/MembersTab.tsx',
       'src/pages/admin/InvitarMiembro.tsx',
       'src/modulos/crm/paginas/CamposPersonalizados.tsx',
+      'src/modulos/terceros/paginas/FormTercero.tsx',
+      'src/modulos/terceros/paginas/FormContacto.tsx',
     ]
     // Fechas y números no guardan historial de texto: no necesitan el ayudante
     const SIN_HISTORIAL = /type="(checkbox|radio|file|range|color|hidden|submit|button|date|datetime-local|number)"/

@@ -311,6 +311,15 @@ export default function Documentos() {
   const [params, setParams] = useSearchParams()
   const filtros = documentosDesde(params)
   const [busqueda, setBusqueda] = useState(filtros.q)
+  // Atrás y Adelante del navegador cambian q sin pasar por el buscador: el campo se
+  // resincroniza, salvo cuando la URL trae lo que el propio buscador envió (así no
+  // se pisa lo que se está tecleando)
+  const qEnviada = useRef(filtros.q)
+  useEffect(() => {
+    if (filtros.q === qEnviada.current) return
+    qEnviada.current = filtros.q
+    setBusqueda(filtros.q)
+  }, [filtros.q])
   const [nuevo, setNuevo] = useState(false)
   const { bodegas, cargadas } = useBodegas()
   const hoy = useHoy()
@@ -322,7 +331,7 @@ export default function Documentos() {
 
   useEffect(() => {
     if (busqueda === filtros.q) return
-    const t = setTimeout(() => cambiar({ ...filtrosActuales.current, q: busqueda }), 200)
+    const t = setTimeout(() => { qEnviada.current = busqueda; cambiar({ ...filtrosActuales.current, q: busqueda }) }, 200)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busqueda])
