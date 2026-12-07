@@ -25,6 +25,8 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.16 — Documentación interna del proyecto.
 - 0.7.17 — Existencias y núcleo: la base del módulo de existencias, todavía sin pantallas ni activación. Bodegas, lotes con vencimiento y series, documentos de entrada, salida, traslado y ajuste por conteo con numeración y estados, libro de movimientos que no se edita (un error se corrige anulando, que deja el movimiento contrario), saldos por producto, bodega y lote, costo promedio por producto visible solo con permiso, mínimos y máximos por bodega. La instalación puede fijar una fecha de cierre: ningún documento con fecha anterior se publica ni se anula, tampoco por un administrador; solo un administrador mueve la fecha y reabrir un periodo exige un motivo que queda en el historial.
 - 0.7.18 — Existencias: el módulo ya se puede activar y usar. Saldos por producto, bodega y lote con filtros, mínimos y máximos y aviso de lo que está bajo el mínimo o agotado; kardex de cada producto con sus movimientos y saldo acumulado; documentos de entrada, salida, traslado y ajuste por conteo en borrador, con publicar y anular para quien tiene el permiso; bodegas; lotes con vencimiento y el que vence antes primero al elegir; importación de saldos iniciales con vista previa; exportación de saldos y kardex. El costo y el valor solo los ve quien tiene «Ver costos». En el conteo, lo contado empieza vacío y no se publica hasta contar todas las líneas.
+- 0.7.18b — Herramientas internas del proyecto.
+- 0.7.19 — Documentación interna del proyecto.
 
 ## 0.2 — CRM nativo (2026-11-09)
 
