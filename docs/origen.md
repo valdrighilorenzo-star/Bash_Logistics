@@ -58,6 +58,7 @@ Cada módulo se reescribe en su fase leyendo team-portal en el hash de ese momen
 
 | Módulo | Fase | Hash de team-portal | Fecha | Notas |
 |---|---|---|---|---|
+| nodo de desarrollo (herramientas, 0.7.11) | 0.7 | 9b4395c | 2026-12-07 | `tools/nodo/verificar-en-ryzen.sh` y `verificar-rama.sh` adaptados de `tools/servidor/nodo-dev/` (rutas de Bash, paso del escáner de secretos); `remoto.sh` y `unidad.sh` toman la idea de `preparar-unidad.sh` y `lanzar-unidad.sh` y añaden la vía de Codex. |
 | productos (esquema, 0.7.3) | 0.7 | de7ef68 | 2026-11-19 | Código nuevo, sin copiar texto: `supabase/esquema/22-catalogo.sql` según `docs/modulos/productos.md`. Ideas leídas en las migraciones 55 (catálogo buscable desde los documentos, historial por trigger, archivar en lugar de borrar) y 91 (pg_trgm en extensions con bloque 0 que aborta, búsqueda paginada con total y escape de comodines, familias con padre como árbol, historial con solo los campos cambiados) y en `public/apps/productos/importador.js` (código en mayúsculas sin espacios, «una celda vacía no cambia el valor guardado»). Descartado: marcas y su resolución, voltajes, moneda fija, estados descontinuado y reemplazado, atributos propios, lotes de importación, variantes y listas por marca, buckets públicos y lectura para todo miembro. Las pantallas llegan en otro paso |
 
 ## Divergencias de esquema

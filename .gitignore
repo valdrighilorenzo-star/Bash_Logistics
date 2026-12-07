@@ -19,3 +19,6 @@ npm-debug.log*
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Hilos del canal con Codex (registro local, PP-DEC-29)
+docs/ia/hilos/

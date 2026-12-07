@@ -4,14 +4,35 @@
     {
       "name": "portal-producto",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 5190
     },
     {
       "name": "portal-producto-build",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "preview:build"],
+      "runtimeArgs": [
+        "run",
+        "preview:build"
+      ],
       "port": 4190
+    },
+    {
+      "name": "bl-07",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "../wt/bl-07",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5191",
+        "--strictPort"
+      ],
+      "port": 5191
     }
   ]
 }

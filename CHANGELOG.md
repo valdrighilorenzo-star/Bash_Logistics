@@ -16,6 +16,7 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.8 — Documentación interna del proyecto. (e084ba0)
 - 0.7.9 — Inventario: el catálogo de productos pasa a llamarse Inventario en el menú, los títulos y los permisos.
 - 0.7.10 — Comercial: cuestionario de diagnóstico para clientes en doce bloques, tarifas del producto con base de costos de infraestructura consultada el 2026-12-04 (implementación, mensualidad por usuario según plan y recargos por capacidad, en COP y USD) y un formulario estático que recomienda plan y estima precios sin enviar datos a ningún servidor. Decisión PP-DEC-28.
+- 0.7.11 — Herramientas internas del proyecto.
 
 ## 0.2 — CRM nativo (2026-11-09)
 
