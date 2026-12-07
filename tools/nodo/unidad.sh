@@ -39,7 +39,11 @@ case "$orden" in
     exec bash "$0" esperar "$bloque"
     ;;
   esperar)
-    ssh -o BatchMode=yes -o ServerAliveInterval=30 -o LogLevel=ERROR "$SERVIDOR"       "sudo -n -iu dev bash -c 'p=\$(cat ~/bl-informes/$bloque.pid 2>/dev/null); [ -n \"\$p\" ] && tail --pid=\$p -f /dev/null; cat ~/bl-informes/$bloque.salida'" 2> >(grep -v '^Sistema privado' >&2)
+    ssh -o BatchMode=yes -o ServerAliveInterval=30 -o LogLevel=ERROR "$SERVIDOR" "sudo -n -iu dev bash -s -- $bloque" 2> >(grep -v '^Sistema privado' >&2) <<'FIN'
+p=$(cat ~/bl-informes/$1.pid 2>/dev/null)
+[ -n "$p" ] && tail --pid="$p" -f /dev/null
+cat ~/bl-informes/$1.salida
+FIN
     ;;
   traer)
     git fetch -q ryzen "+refs/heads/bl/$bloque:refs/heads/bl/$bloque" 2>/dev/null || { echo "no pude traer bl/$bloque" >&2; exit 2; }
