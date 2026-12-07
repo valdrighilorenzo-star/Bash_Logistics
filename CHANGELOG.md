@@ -32,6 +32,7 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.22 — Documentación interna del proyecto.
 - 0.7.23 — Terceros: la base del módulo de clientes y proveedores, todavía sin pantallas. Cada tercero se identifica por tipo y número de documento colombiano (cédula, NIT con su dígito de verificación calculado y comprobado, cédula de extranjería, pasaporte y otros), sin repetirse aunque esté archivado; persona natural o jurídica, nombre comercial, contactos, y los roles de cliente y proveedor con su condición de pago. Importación con vista previa y exportación con permiso propio. Compras, Ventas y Facturación dependerán de Terceros y no del CRM.
 - 0.7.24 — Terceros: el módulo ya se puede activar y usar. Lista con búsqueda por nombre, número o correo y filtros por rol y naturaleza; ficha con datos, roles de cliente y proveedor, contactos e historial; alta y edición con el documento formateado y el dígito de verificación del NIT comprobado (avisa si ya existe un tercero con ese documento); importación con vista previa y exportación para quien tiene el permiso. En las listas de Cuentas, Inventario, Existencias y Terceros, el buscador vuelve a mostrar lo buscado al usar Atrás y Adelante del navegador.
+- 0.7.25 — Documentación interna del proyecto.
 
 ## 0.2 — CRM nativo (2026-11-09)
 
