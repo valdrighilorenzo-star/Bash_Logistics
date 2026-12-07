@@ -4,7 +4,8 @@
 # Órdenes:
 #   preparar <bloque> <rama base>                 worktree ~/IA/personal/wt/bl-<bloque> en la rama bl/<bloque>
 #   claude <bloque> <orden.md> <modelo> <esfuerzo> [solo-lectura]
-#   codex <bloque> <orden.md> <read-only|workspace-write> <esfuerzo>
+#   codex <bloque> <orden.md> <read-only|workspace-write> <esfuerzo>   (no usable hoy: el sandbox de Codex
+#     no arranca en el Ryzen; las revisiones de Codex van por pedir-codex.ps1 desde el PC con -Incrustar)
 # La orden .md ya está en ~/bl-ordenes/. Los informes quedan en ~/bl-informes/<bloque>-<orden>.*
 # Al terminar un agente con escritura, lo que deje sin comitear se comitea en bl/<bloque> y se
 # publica en el repo bare (de ahí lo trae el ASUS). Salida: 0 bien, 1 el agente o un paso falló, 2 uso.
@@ -49,7 +50,7 @@ case "$orden" in
     [ -f "$archivo" ] && [ -d "$wt" ] || { echo "falta la orden o el worktree" >&2; exit 2; }
     salida=$HOME/bl-informes/$bloque-$(basename "$archivo" .md).json
     if [ "$modo" = solo-lectura ]; then
-      herramientas='Read,Grep,Glob,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *),Bash(npm run typecheck),Bash(npx vitest *),Bash(node --check *)'
+      herramientas='Read,Grep,Glob,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *),Bash(git -C * log *),Bash(git -C * show *),Bash(npm run typecheck),Bash(npx vitest *),Bash(node --check *)'
       permiso=default; negadas='Edit,Write,NotebookEdit'
     else
       herramientas='Read,Edit,Write,Grep,Glob,Bash(npm *),Bash(npx *),Bash(node *),Bash(git *)'
