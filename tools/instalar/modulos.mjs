@@ -18,9 +18,17 @@
 // mismo número: 21-crm.sql, 21b-…) que no figuren en
 // instalador.esquema_aplicado; también si el módulo ya estaba activo, así
 // --activar sobre una instalación hecha aplica las correcciones pendientes.
-// --listar las avisa por módulo activo. Sin --limites, un módulo nuevo
-// recibe los límites por defecto (PP-LIM). --limites fusiona con los
-// vigentes: una clave con null queda sin límite.
+// Los archivos que un módulo declara en `puentes` (BL-01b) no son suyos: se
+// aplican al final, por cada pareja cuyo otro módulo está activo, después de
+// las correcciones pendientes de ese otro módulo; si fallan, el módulo no se
+// marca activo. --listar avisa las correcciones y los puentes pendientes por
+// módulo activo. Sin --limites, un módulo nuevo recibe los límites por
+// defecto (PP-LIM). --limites fusiona con los vigentes: una clave con null
+// queda sin límite.
+//
+// --activar, --desactivar y --limites toman un bloqueo asesor de sesión antes
+// de leer modulos_instalacion y no esperan: si otra corrida lo tiene, salen
+// con 1 sin cambiar nada. --listar no lo toma.
 //
 // Salidas: 0 bien, 1 rechazado por el registro o fallo de SQL, 2 no se pudo
 // (falta la variable, opción mala, falta 04 o el archivo del módulo).
@@ -45,6 +53,8 @@ export const INSERT_MODULO = 'insert into public.modulos_instalacion (slug, acti
 export const ACTIVAR_MODULO = 'update public.modulos_instalacion set activo = true, limites = limites || $2::text::jsonb where slug = $1'
 export const DESACTIVAR_MODULO = 'update public.modulos_instalacion set activo = false where slug = $1'
 export const FUSIONAR_LIMITES = 'update public.modulos_instalacion set limites = limites || $2::text::jsonb where slug = $1'
+export const CONSULTA_BLOQUEO = `select pg_try_advisory_lock(hashtext('bl.instalador.modulos')) as obtenido`
+export const CONSULTA_DESBLOQUEO = `select pg_advisory_unlock(hashtext('bl.instalador.modulos'))`
 
 export function leerArgumentos(argv) {
   const o = { accion: null, slug: null, limites: null, cascada: false }
@@ -98,11 +108,26 @@ export function leerArgumentos(argv) {
 const texto = (v) => JSON.stringify(v ?? {})
 
 // Archivos de un módulo en orden de aplicación: el de Modulo.sql y las
-// correcciones con letra de su mismo número
-export function archivosDeModulo(modulo, carpeta = CARPETA_ESQUEMA) {
+// correcciones con letra de su mismo número, sin los que algún módulo del
+// registro declara como puente
+export function archivosDeModulo(modulo, carpeta = CARPETA_ESQUEMA, registro = MODULOS) {
   if (!modulo?.sql) return []
   const numero = numeroDe(modulo.sql)
-  return listarArchivosEsquema(carpeta).filter((n) => numeroDe(n) === numero)
+  const puentes = new Set(registro.flatMap((m) => Object.values(m.puentes ?? {}).flat()))
+  return listarArchivosEsquema(carpeta).filter((n) => numeroDe(n) === numero && !puentes.has(n))
+}
+
+// Parejas de `slug` cuyo otro módulo está en `activos`, en orden de nombre:
+// las que declara el propio slug y las de otros módulos que lo nombran
+export function puentesDe(slug, activos, registro = MODULOS) {
+  const parejas = []
+  for (const m of registro) {
+    for (const [otro, archivos] of Object.entries(m.puentes ?? {})) {
+      const par = m.slug === slug ? otro : otro === slug ? m.slug : null
+      if (par && activos.includes(par)) parejas.push({ otro: par, archivos })
+    }
+  }
+  return parejas.sort((a, b) => a.otro.localeCompare(b.otro))
 }
 
 export async function main(argv = process.argv.slice(2), opciones = {}) {
@@ -112,6 +137,7 @@ export async function main(argv = process.argv.slice(2), opciones = {}) {
     error = console.error,
     carpeta = CARPETA_ESQUEMA,
     crearCliente = crearClienteReal,
+    registro = MODULOS,
     aplicarArchivo = (ruta) => aplicarMain(['--archivo', ruta], { env, log, error, carpeta }),
   } = opciones
   let o
@@ -155,29 +181,50 @@ export async function main(argv = process.argv.slice(2), opciones = {}) {
     return 2
   }
 
+  let bloqueado = false
   try {
     const [{ existe } = {}] = await cliente.consultar(CONSULTA_HAY_TABLA)
     if (!existe) {
       error('OMITIDO no existe public.modulos_instalacion: aplica el núcleo con node tools/instalar/aplicar.mjs antes')
       return 2
     }
+    if (o.accion !== 'listar') {
+      const [{ obtenido } = {}] = await cliente.consultar(CONSULTA_BLOQUEO)
+      if (!obtenido) {
+        error('DIFIERE otra activación o desactivación está en curso; repítela cuando termine')
+        return 1
+      }
+      bloqueado = true
+    }
     const filas = await cliente.consultar(CONSULTA_FILAS)
     const porSlug = new Map(filas.map((f) => [f.slug, f]))
     const activos = filas.filter((f) => f.activo).map((f) => f.slug)
+    const aplicado = async (n) => (await cliente.consultar(CONSULTA_APLICADO, [n])).length > 0
     const pendientesDe = async (m) => {
       const pendientes = []
-      for (const n of archivosDeModulo(m, carpeta)) {
-        if (!(await cliente.consultar(CONSULTA_APLICADO, [n])).length) pendientes.push(n)
-      }
+      for (const n of archivosDeModulo(m, carpeta, registro)) if (!(await aplicado(n))) pendientes.push(n)
       return pendientes
+    }
+    // Lo que falta para los puentes de `slug`, en orden: por pareja, las
+    // correcciones pendientes del otro módulo y luego los archivos del puente
+    const pendientesDePuentes = async (slug, activosConSlug) => {
+      const salida = []
+      for (const { otro, archivos } of puentesDe(slug, activosConSlug, registro)) {
+        for (const n of await pendientesDe(registro.find((m) => m.slug === otro))) salida.push({ n, nota: ` (corrección de ${otro}, requisito del puente)` })
+        for (const n of archivos) if (!(await aplicado(n))) salida.push({ n, nota: '' })
+      }
+      return salida
     }
 
     if (o.accion === 'listar') {
-      for (const m of MODULOS) {
+      for (const m of registro) {
         const f = porSlug.get(m.slug)
         const estado = m.estado === 'planeado' ? 'planeado' : f?.activo || m.slug === NUCLEO ? 'activo' : 'inactivo'
         const pendientes = estado === 'activo' ? await pendientesDe(m) : []
-        log(`${m.slug} · ${estado}${f ? ` · límites ${texto(f.limites)}` : ''}${pendientes.length ? ` · correcciones pendientes: ${pendientes.join(', ')}` : ''}`)
+        const puentes = estado === 'activo' ? await pendientesDePuentes(m.slug, activos) : []
+        log(
+          `${m.slug} · ${estado}${f ? ` · límites ${texto(f.limites)}` : ''}${pendientes.length ? ` · correcciones pendientes: ${pendientes.join(', ')}` : ''}${puentes.length ? ` · puentes pendientes: ${puentes.map((p) => p.n).join(', ')}` : ''}`
+        )
       }
       for (const f of filas) if (!moduloPorSlug(f.slug)) log(`${f.slug} · fuera del registro · ${f.activo ? 'activo' : 'inactivo'}`)
       return 0
@@ -198,10 +245,11 @@ export async function main(argv = process.argv.slice(2), opciones = {}) {
         error(`OMITIDO falta supabase/esquema/${modulo.sql}: el módulo ${o.slug} todavía no tiene su archivo`)
         return 2
       }
-      for (const n of await pendientesDe(modulo)) {
+      const pendientes = [...(await pendientesDe(modulo)).map((n) => ({ n, nota: '' })), ...(await pendientesDePuentes(o.slug, [...activos, o.slug]))]
+      for (const { n, nota } of pendientes) {
         const codigo = await aplicarArchivo(resolve(join(carpeta, n)))
         if (codigo !== 0) {
-          error(`DIFIERE no se aplicó ${n}: el módulo ${o.slug} ${activos.includes(o.slug) ? 'queda con esa corrección pendiente' : 'sigue inactivo'}`)
+          error(`DIFIERE no se aplicó ${n}${nota}: el módulo ${o.slug} ${activos.includes(o.slug) ? 'queda con esa corrección pendiente' : 'sigue inactivo'}`)
           return 1
         }
       }
@@ -241,6 +289,13 @@ export async function main(argv = process.argv.slice(2), opciones = {}) {
     error(`DIFIERE ${ocultar(e.message)}`)
     return 1
   } finally {
+    if (bloqueado) {
+      try {
+        await cliente.consultar(CONSULTA_DESBLOQUEO)
+      } catch {
+        // el cierre de la conexión lo suelta igual
+      }
+    }
     try {
       await cliente.cerrar()
     } catch {

@@ -34,7 +34,7 @@ const saldo: Saldo = {
 const documento: Documento = {
   id: 'd1', tipo: 'entrada', estado: 'borrador', numero: null, fecha: '2026-12-07', bodega_id: 'b1', bodega_destino_id: null,
   referencia: null, notas: null, publicado_en: null, publicado_por: null, anulado_en: null, anulado_por: null, anulacion_motivo: null,
-  updated_at: '2026-12-07T00:00:00Z',
+  origen: 'manual', origen_id: null, updated_at: '2026-12-07T00:00:00Z',
 }
 const linea: Linea = {
   id: 'x1', documento_id: 'd1', orden: 1, producto_id: 'p1', producto_codigo: 'A-100', producto_nombre: 'Producto de prueba',
@@ -124,6 +124,21 @@ describe('Existencias: documentos', () => {
     reglas(anulable)
     expect(anulable).toContain('Anular')
     expect(anulable).toContain('href="/inventario/productos/p1"')
+  })
+
+  it('una entrada nacida en Compras no ofrece Anular y enlaza a su recepción solo para quien ve Compras', () => {
+    const deCompras = { ...documento, estado: 'publicado' as const, numero: 'EN-00002', origen: 'compras' as const, origen_id: 'r1' }
+    const conCompras = renderEstatico(
+      <DocumentoVista {...detalle} documento={deCompras} lineas={[linea]} costos={[]} puedeEditar puedePublicar verCostos={false} verCompras />,
+    )
+    reglas(conCompras)
+    expect(conCompras).not.toMatch(/>Anular</)
+    expect(conCompras).toContain('href="/compras/recepciones/r1"')
+    expect(conCompras).toContain('Ver recepción')
+    const sinCompras = renderEstatico(
+      <DocumentoVista {...detalle} documento={deCompras} lineas={[linea]} costos={[]} puedeEditar puedePublicar verCostos={false} />,
+    )
+    expect(sinCompras).not.toMatch(/>Anular<|Ver recepción/)
   })
 
   it('un costo de otra unidad se marca para revisar', () => {

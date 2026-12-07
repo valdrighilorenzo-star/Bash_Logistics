@@ -45,6 +45,11 @@ export type Modulo = {
   sql: string | null
   depende: string[]
   integra: string[]
+  // Por cada módulo de «integra» con el que hay archivos propios, la lista de
+  // archivos del puente en orden de aplicación (BL-01b). Lo declara el módulo
+  // que llega después, una sola vez por pareja; el instalador los aplica
+  // cuando los dos módulos están activos y archivosDeModulo los excluye
+  puentes?: Readonly<Record<string, readonly string[]>>
   conectores: Conector[]
   // Claves admitidas en modulos_instalacion.limites y su tipo (null = sin límite)
   limites: Record<string, TipoLimite>
@@ -417,7 +422,35 @@ export const MODULOS: readonly Modulo[] = [
     conectores: [],
     limites: {},
   },
-  planeado('compras', 'Compras', ['productos', 'terceros'], ['inventario']),
+  {
+    // Compras (fase 0.7, docs/modulos/compras.md): órdenes de compra con
+    // aprobación por monto y recepciones. Esquema en 29-compras.sql; el
+    // puente con Existencias (29b) lo aplica el instalador cuando los dos
+    // están activos. Sin icono propio en el shell: usa el de productos.
+    slug: 'compras',
+    nombre: 'Compras',
+    icono: 'productos',
+    ruta: '/compras',
+    estado: 'disponible',
+    permisos: [
+      { clave: 'app_compras', etiqueta: 'Ver Compras' },
+      { clave: 'edit_compras', etiqueta: 'Crear y editar órdenes de compra' },
+      { clave: 'aprobar_compras', etiqueta: 'Aprobar órdenes de compra' },
+      { clave: 'recibir_compras', etiqueta: 'Recibir órdenes de compra' },
+    ],
+    widgets: [],
+    acciones: [],
+    tablas: [
+      'compras_ordenes', 'compras_ordenes_lineas', 'compras_ordenes_impuestos',
+      'compras_recepciones', 'compras_recepciones_lineas',
+    ],
+    sql: '29-compras.sql',
+    depende: ['productos', 'terceros'],
+    integra: ['inventario'],
+    puentes: { inventario: ['29b-compras-inventario.sql'] },
+    conectores: [],
+    limites: {},
+  },
   planeado('ventas', 'Ventas', ['productos', 'terceros'], ['cotizador', 'inventario', 'crm']),
   planeado('facturacion', 'Facturación', ['productos', 'terceros'], ['ventas', 'compras'], ['facturacion']),
   planeado('cartera', 'Cartera', ['facturacion']),
@@ -431,6 +464,30 @@ export type Validacion = { ok: boolean; errores: string[] }
 
 export function moduloPorSlug(slug: string): Modulo | undefined {
   return POR_SLUG.get(slug)
+}
+
+// Reglas de las declaraciones «puentes» de un registro (7.1 de compras.md):
+// `existe` dice si un archivo está en supabase/esquema. Devuelve los errores.
+export function erroresDePuentes(registro: readonly Modulo[], existe: (archivo: string) => boolean): string[] {
+  const errores: string[] = []
+  const porSlug = new Map(registro.map((m) => [m.slug, m]))
+  for (const m of registro) {
+    for (const [otro, archivos] of Object.entries(m.puentes ?? {})) {
+      const id = `${m.slug}.puentes.${otro}`
+      if (!m.integra.includes(otro)) errores.push(`${id}: ${otro} no está en integra`)
+      if (!archivos.length) errores.push(`${id}: lista vacía`)
+      if (new Set(archivos).size !== archivos.length) errores.push(`${id}: archivos repetidos`)
+      const numero = /^(\d+)-/.exec(m.sql ?? '')?.[1]
+      for (const a of archivos) {
+        const n = /^(\d+)[a-z]-/.exec(a)?.[1]
+        if (!numero || n !== numero) errores.push(`${id}: ${a} no empieza por el número del sql del módulo y una letra`)
+        if (m.estado === 'disponible' && !existe(a)) errores.push(`${id}: falta supabase/esquema/${a}`)
+      }
+      if (porSlug.get(otro)?.puentes?.[m.slug]) errores.push(`${id}: la pareja la declaran los dos módulos`)
+      if (m.estado === 'disponible' && porSlug.get(otro)?.estado === 'planeado') errores.push(`${id}: ${otro} está planeado`)
+    }
+  }
+  return errores
 }
 
 // Dependencias duras de un módulo, directas e indirectas, en orden de

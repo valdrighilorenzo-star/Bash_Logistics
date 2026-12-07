@@ -142,6 +142,21 @@ export const PERMISSIONS = [
     description: 'Ver el costo promedio y el valor de las existencias y escribir el costo de una entrada o de un conteo',
   },
   {
+    key: 'edit_compras',
+    label: 'Editar órdenes de compra',
+    description: 'Crear, editar y borrar borradores de órdenes de compra, emitirlas, anularlas y cerrarlas (ver exige Ver Compras)',
+  },
+  {
+    key: 'aprobar_compras',
+    label: 'Aprobar órdenes de compra',
+    description: 'Aprobar o devolver órdenes por aprobar; quien es autor de la orden no la aprueba si hay otro aprobador',
+  },
+  {
+    key: 'recibir_compras',
+    label: 'Recibir órdenes de compra',
+    description: 'Crear, publicar y anular recepciones de órdenes aprobadas; con Existencias activo pide además publicar existencias',
+  },
+  {
     key: 'edit_tender_offers',
     label: 'Editar oportunidades de licitación',
     description:

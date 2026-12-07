@@ -8,16 +8,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   ACTIVAR_MODULO,
   CONSULTA_APLICADO,
+  CONSULTA_BLOQUEO,
+  CONSULTA_DESBLOQUEO,
   CONSULTA_FILAS,
   CONSULTA_HAY_TABLA,
   DESACTIVAR_MODULO,
   FUSIONAR_LIMITES,
   INSERT_MODULO,
   LIMITES_POR_DEFECTO,
+  archivosDeModulo,
   leerArgumentos,
   main,
+  puentesDe,
 } from '../modulos.mjs'
-import { moduloPorSlug } from '../../../src/lib/modulos.ts'
+import { MODULOS, moduloPorSlug } from '../../../src/lib/modulos.ts'
 
 // Valores armados al correr: este archivo no lleva ninguno literal
 const CLAVE = ['Qw7', 'zR!', '2Kp'].join('')
@@ -34,12 +38,13 @@ afterEach(() => rmSync(carpeta, { recursive: true, force: true }))
 
 const fila = (slug, activo = true, limites = {}) => ({ slug, activo, limites })
 
-function clienteFalso({ filas = [fila('nucleo', true, { miembros: 10 })], aplicados = [], hayTabla = true, fallaEn = null } = {}) {
+function clienteFalso({ filas = [fila('nucleo', true, { miembros: 10 })], aplicados = [], hayTabla = true, fallaEn = null, mensajeError = null, bloqueo = true } = {}) {
   const ejecutadas = []
   const consultar = async (texto, params) => {
     ejecutadas.push({ texto, params })
-    if (fallaEn && texto === fallaEn) throw new Error(`error de sql con ${CADENA}`)
+    if (fallaEn && texto === fallaEn) throw new Error(mensajeError ?? `error de sql con ${CADENA}`)
     if (texto === CONSULTA_HAY_TABLA) return [{ existe: hayTabla }]
+    if (texto === CONSULTA_BLOQUEO) return [{ obtenido: bloqueo }]
     if (texto === CONSULTA_FILAS) return filas
     if (texto === CONSULTA_APLICADO) return aplicados.includes(params[0]) ? [{ aplicado: 1 }] : []
     return []
@@ -67,9 +72,10 @@ async function correr(argv, config = {}) {
     error: (s) => errores.push(String(s)),
     carpeta,
     crearCliente: async () => cliente,
+    registro: config.registro,
     aplicarArchivo: async (ruta) => {
       aplicadas.push(ruta)
-      return config.codigoAplicar ?? 0
+      return (config.fallan ?? []).some((n) => ruta.endsWith(n)) ? 1 : (config.codigoAplicar ?? 0)
     },
   })
   const escritas = (texto) => cliente.ejecutadas.filter((e) => e.texto === texto).map((e) => e.params)
@@ -115,7 +121,7 @@ describe('modulos.mjs: activar', () => {
 
   it('un módulo desconocido, planeado o sin esquema todavía no se activa', async () => {
     expect((await correr(['--activar', 'nada'])).codigo).toBe(1)
-    const r = await correr(['--activar', 'compras'], { filas: [fila('nucleo'), fila('productos'), fila('terceros')] })
+    const r = await correr(['--activar', 'ventas'], { filas: [fila('nucleo'), fila('productos'), fila('terceros')] })
     expect(r.codigo).toBe(1)
     expect(r.errores.join('\n')).toMatch(/planeado/)
     // Aunque su archivo apareciera en la carpeta: manda el registro (PP-DEC-21)
@@ -268,7 +274,7 @@ describe('modulos.mjs: límites y listado', () => {
     expect(r.salida).toContain('nucleo · activo · límites {"miembros":10}')
     expect(r.salida).toContain('correo · inactivo · límites {}')
     expect(r.salida).toContain('chat · planeado · límites {}')
-    expect(r.salida).toContain('compras · planeado')
+    expect(r.salida).toContain('ventas · planeado')
     expect(r.salida).toContain('viejo · fuera del registro · activo')
   })
 
@@ -286,6 +292,160 @@ describe('modulos.mjs: límites y listado', () => {
     expect(alDia.salida).toContain('crm · activo · límites {}')
     const inactivo = await correr(['--listar'], { filas: [fila('nucleo'), fila('crm', false)], aplicados: ['21-crm.sql'] })
     expect(inactivo.salida).toContain('crm · inactivo · límites {}')
+  })
+})
+
+// BL-01b: terceros (25) declara un puente con crm (21) en un registro de prueba;
+// la carpeta lleva los archivos falsos. Los slugs son reales: lo que el registro
+// real decide (dependencias, estado) sigue leyéndose del registro real.
+describe('modulos.mjs: puentes', () => {
+  const PUENTE = ['25b-puente.sql', '25c-puente-otra.sql']
+  const registro = MODULOS.map((m) => (m.slug === 'terceros' ? { ...m, puentes: { crm: PUENTE } } : m))
+  const en = (...nombres) => nombres.map((n) => join(carpeta, n))
+  const CRM = ['21-crm.sql', '21b-crm-correccion.sql']
+
+  beforeEach(() => {
+    for (const n of [...CRM, '25-terceros.sql', ...PUENTE]) writeFileSync(join(carpeta, n), 'select 1;\n')
+  })
+
+  it('archivosDeModulo no trae un NNb ni un NNc declarados en puentes', () => {
+    expect(archivosDeModulo(moduloPorSlug('terceros'), carpeta, registro)).toEqual(['25-terceros.sql'])
+    expect(archivosDeModulo(moduloPorSlug('terceros'), carpeta)).toEqual(['25-terceros.sql', ...PUENTE])
+    expect(archivosDeModulo(moduloPorSlug('crm'), carpeta, registro)).toEqual(CRM)
+  })
+
+  it('puentesDe devuelve la pareja desde los dos lados y solo con el otro activo', () => {
+    expect(puentesDe('terceros', ['crm'], registro)).toEqual([{ otro: 'crm', archivos: PUENTE }])
+    expect(puentesDe('crm', ['terceros'], registro)).toEqual([{ otro: 'terceros', archivos: PUENTE }])
+    expect(puentesDe('terceros', ['productos'], registro)).toEqual([])
+    expect(puentesDe('terceros', ['crm'])).toEqual([])
+  })
+
+  it('solo el módulo que declara: sin la pareja activa no aplica el puente', async () => {
+    const r = await correr(['--activar', 'terceros'], { registro })
+    expect(r.codigo).toBe(0)
+    expect(r.aplicadas).toEqual(en('25-terceros.sql'))
+  })
+
+  it('pareja instalada pero inactiva: tampoco aplica el puente', async () => {
+    const r = await correr(['--activar', 'terceros'], { registro, filas: [fila('nucleo'), fila('crm', false)], aplicados: CRM })
+    expect(r.codigo).toBe(0)
+    expect(r.aplicadas).toEqual(en('25-terceros.sql'))
+  })
+
+  it('la pareja activa primero y el declarante después: aplica el módulo, las correcciones pendientes de la pareja y luego el puente', async () => {
+    const r = await correr(['--activar', 'terceros'], { registro, filas: [fila('nucleo'), fila('crm')], aplicados: ['21-crm.sql'] })
+    expect(r.codigo).toBe(0)
+    expect(r.aplicadas).toEqual(en('25-terceros.sql', '21b-crm-correccion.sql', ...PUENTE))
+    expect(r.escritas(INSERT_MODULO)).toEqual([['terceros', '{}']])
+  })
+
+  it('el declarante primero y la pareja después: aplica el módulo y su corrección, luego el puente', async () => {
+    const r = await correr(['--activar', 'crm'], { registro, filas: [fila('nucleo'), fila('terceros')], aplicados: ['25-terceros.sql'] })
+    expect(r.codigo).toBe(0)
+    expect(r.aplicadas).toEqual(en(...CRM, ...PUENTE))
+  })
+
+  it('con todo aplicado no repite nada', async () => {
+    const r = await correr(['--activar', 'crm'], { registro, filas: [fila('nucleo'), fila('terceros')], aplicados: [...CRM, '25-terceros.sql', ...PUENTE] })
+    expect(r.codigo).toBe(0)
+    expect(r.aplicadas).toEqual([])
+  })
+
+  it('una corrección de la pareja que falla detiene antes del puente y deja el módulo inactivo', async () => {
+    const r = await correr(['--activar', 'terceros'], { registro, filas: [fila('nucleo'), fila('crm')], aplicados: ['21-crm.sql'], fallan: ['21b-crm-correccion.sql'] })
+    expect(r.codigo).toBe(1)
+    expect(r.aplicadas).toEqual(en('25-terceros.sql', '21b-crm-correccion.sql'))
+    expect(r.errores).toEqual(['DIFIERE no se aplicó 21b-crm-correccion.sql (corrección de crm, requisito del puente): el módulo terceros sigue inactivo'])
+    expect(r.escritas(INSERT_MODULO)).toEqual([])
+    expect(r.escritas(ACTIVAR_MODULO)).toEqual([])
+  })
+
+  it('un puente que falla deja el módulo inactivo, o con la corrección pendiente si ya estaba activo', async () => {
+    const config = { registro, filas: [fila('nucleo'), fila('crm')], aplicados: CRM, fallan: ['25b-puente.sql'] }
+    const nuevo = await correr(['--activar', 'terceros'], config)
+    expect(nuevo.codigo).toBe(1)
+    expect(nuevo.aplicadas).toEqual(en('25-terceros.sql', '25b-puente.sql'))
+    expect(nuevo.errores).toEqual(['DIFIERE no se aplicó 25b-puente.sql: el módulo terceros sigue inactivo'])
+    expect(nuevo.escritas(INSERT_MODULO)).toEqual([])
+    expect(nuevo.escritas(ACTIVAR_MODULO)).toEqual([])
+
+    const activo = await correr(['--activar', 'terceros'], { ...config, filas: [fila('nucleo'), fila('crm'), fila('terceros')], aplicados: [...CRM, '25-terceros.sql'] })
+    expect(activo.codigo).toBe(1)
+    expect(activo.errores).toEqual(['DIFIERE no se aplicó 25b-puente.sql: el módulo terceros queda con esa corrección pendiente'])
+    expect(activo.escritas(ACTIVAR_MODULO)).toEqual([])
+  })
+
+  it('--listar muestra los puentes pendientes, con las correcciones de la pareja que el puente necesita', async () => {
+    const filas = [fila('nucleo'), fila('crm'), fila('terceros')]
+    const r = await correr(['--listar'], { registro, filas, aplicados: ['21-crm.sql', '25-terceros.sql'] })
+    expect(r.salida).toContain('terceros · activo · límites {} · puentes pendientes: 21b-crm-correccion.sql, 25b-puente.sql, 25c-puente-otra.sql')
+    expect(r.salida).toContain('crm · activo · límites {} · correcciones pendientes: 21b-crm-correccion.sql · puentes pendientes: 25b-puente.sql, 25c-puente-otra.sql')
+    const alDia = await correr(['--listar'], { registro, filas, aplicados: [...CRM, '25-terceros.sql', ...PUENTE] })
+    expect(alDia.salida.join('\n')).not.toMatch(/pendientes/)
+    // Con la pareja inactiva no hay puente que avisar
+    const inactiva = await correr(['--listar'], { registro, filas: [fila('nucleo'), fila('crm', false), fila('terceros')], aplicados: ['25-terceros.sql'] })
+    expect(inactiva.salida.join('\n')).not.toMatch(/puentes pendientes/)
+  })
+})
+
+// B2: activar y desactivar se serializan con un bloqueo asesor de sesión
+describe('modulos.mjs: bloqueo de instalación', () => {
+  const textos = (r) => r.cliente.ejecutadas.map((e) => e.texto)
+
+  it('lo pide antes de la primera lectura de modulos_instalacion y lo suelta al final, en --activar, --desactivar y --limites', async () => {
+    const casos = [
+      [['--activar', 'ia'], {}],
+      [['--desactivar', 'ia'], { filas: [fila('nucleo'), fila('ia')] }],
+      [['--limites', 'nucleo', '{"miembros": 25}'], {}],
+    ]
+    for (const [argv, config] of casos) {
+      const r = await correr(argv, config)
+      expect(r.codigo, argv.join(' ')).toBe(0)
+      const t = textos(r)
+      expect(t.filter((x) => x === CONSULTA_BLOQUEO), argv.join(' ')).toHaveLength(1)
+      expect(t.indexOf(CONSULTA_BLOQUEO)).toBeLessThan(t.indexOf(CONSULTA_FILAS))
+      expect(t.slice(-2)).toEqual([CONSULTA_DESBLOQUEO, 'END'])
+    }
+  })
+
+  it('si no lo obtiene sale con 1 sin leer, aplicar ni marcar nada', async () => {
+    writeFileSync(join(carpeta, '21-crm.sql'), 'select 1;\n')
+    for (const argv of [['--activar', 'crm'], ['--desactivar', 'ia'], ['--limites', 'nucleo', '{"miembros": 25}']]) {
+      const r = await correr(argv, { bloqueo: false, filas: [fila('nucleo'), fila('ia')] })
+      expect(r.codigo, argv.join(' ')).toBe(1)
+      expect(r.errores).toEqual(['DIFIERE otra activación o desactivación está en curso; repítela cuando termine'])
+      expect(r.aplicadas).toEqual([])
+      const t = textos(r)
+      expect(t).not.toContain(CONSULTA_FILAS)
+      for (const q of [INSERT_MODULO, ACTIVAR_MODULO, DESACTIVAR_MODULO, FUSIONAR_LIMITES]) expect(t).not.toContain(q)
+      // No lo tomó, así que tampoco lo suelta
+      expect(t).not.toContain(CONSULTA_DESBLOQUEO)
+    }
+  })
+
+  it('--listar no lo pide', async () => {
+    const r = await correr(['--listar'])
+    expect(r.codigo).toBe(0)
+    expect(textos(r)).not.toContain(CONSULTA_BLOQUEO)
+    expect(textos(r)).not.toContain(CONSULTA_DESBLOQUEO)
+  })
+
+  it('un fallo lo suelta igual; si el desbloqueo falla, no importa', async () => {
+    const r = await correr(['--desactivar', 'ia'], { filas: [fila('nucleo'), fila('ia')], fallaEn: DESACTIVAR_MODULO })
+    expect(r.codigo).toBe(1)
+    expect(textos(r).slice(-2)).toEqual([CONSULTA_DESBLOQUEO, 'END'])
+    const sinSoltar = await correr(['--limites', 'nucleo', '{"miembros": 25}'], { fallaEn: CONSULTA_DESBLOQUEO })
+    expect(sinSoltar.codigo).toBe(0)
+    expect(textos(sinSoltar).at(-1)).toBe('END')
+  })
+
+  it('el error de la guarda del 29b al desactivar sale con 1 y muestra su mensaje', async () => {
+    const mensajeError = 'compras_existencias_vinculadas: hay recepciones de Compras que movieron existencias; anúlalas antes de desactivar Existencias'
+    const r = await correr(['--desactivar', 'inventario'], { filas: [fila('nucleo'), fila('productos'), fila('inventario')], fallaEn: DESACTIVAR_MODULO, mensajeError })
+    expect(r.codigo).toBe(1)
+    expect(r.errores).toEqual([`DIFIERE ${mensajeError}`])
+    expect(r.salida.join('\n')).not.toMatch(/inventario inactivo/)
   })
 })
 

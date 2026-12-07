@@ -16,7 +16,16 @@ Estado al 2026-12-07 (Bogotá). Sesión directora: orquesta unidades de agentes 
 - Recorrido en navegador a 1280 y 375 px de 0.7.12 y 0.7.15 (diálogos, foco, doble clic, ficha inexistente): bien.
 - Revisiones de Codex aplicadas en 0.7.12, 0.7.13, 0.7.15 y 0.7.17.
 
+## Avance del 2026-12-07 (tarde)
+- Hechos en la rama: 0.7.20 a 0.7.26 (correcciones y recorrido de Existencias, pasos 5 y 6 con PP-DEC-30 a 48, esquema, pantallas y documentación de Terceros con PP-DEC-49 a 61). Base de pruebas: aplicados 02d y 25-terceros.sql, terceros activo, `--verificar` limpio, simulación 244 OK.
+- 0.7.27, Compras SIN APLICAR y sin revisión de Codex: puentes en el registro e instalador, `24b`, `29-compras.sql`, `29b`, sección 24 y la 23 independiente de los datos de la base. Ensayo: 286 OK, 2 FALLA (19.21 de latencia y 24.4, un subcaso de líneas). La unidad del Ryzen se cortó por el cupo y dejó su último cambio como «trabajo del agente sin revisar» (8ba7ce4): revisarlo antes de seguir.
+- Datos de prueba creados en los recorridos: bodega PRB1, entrada EN-00015 anulada, tercero «Proveedor de prueba SAS» (NIT 900123456).
+
 ## Pendiente, en orden
+0. Compras: corregir 24.4, revisión de seguridad de Codex, aplicar con `aplicar.mjs` y `modulos.mjs --activar compras`, pantallas (paso 4), pestaña de Administración y ficha de Terceros (paso 5), documentación (paso 6), recorrido. Después, cerrar la fase con el tag v0.7 en local.
+0b. Portar la confirmación propia del portal 2.2.7 en lugar de `window.confirm` (14 sitios; el panel del navegador no puede aceptarlos).
+0c. Bajo de Codex en 02d: contrastar las firmas exentas con `to_regprocedure` en `verificar.sql`.
+
 1. Leer la revisión de Codex de las pantallas de Existencias (hilo `docs/ia/hilos/2026-12-07-bash-revision-pantallas-existencias.md`), corregir y hacer el recorrido de Existencias en el navegador (lista del informe de la unidad: entrada con costo, publicar y anular; conteo; series; importar y cancelar; móvil; permisos sin ver_costos ni publicar_inventario con testmiembro).
 2. Paso 5 del diseño de Existencias (marcar seguimiento por lote o serie en Productos, pestañas Existencias y Cierre de Administración) y paso 6 (docs/esquema.md, glosario, origen, PP-DEC de las decisiones 1.3, 1.4 y 10, todas con la opción «a»).
 3. Terceros: esquema 25-terceros.sql y pantallas según docs/modulos/terceros.md revisado; el puente con el CRM (21e) va después de Compras.

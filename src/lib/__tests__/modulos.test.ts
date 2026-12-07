@@ -8,6 +8,7 @@ import {
   accionesDe,
   dependenciasDe,
   dependientesDe,
+  erroresDePuentes,
   estaActivo,
   moduloDeAccion,
   moduloPorSlug,
@@ -36,13 +37,13 @@ describe('registro de módulos', () => {
     for (const s of SLUGS) expect(s).toMatch(KEBAB)
   })
 
-  it('trae el núcleo, disponible y sin dependencias; 7 activables y planeados los 9 sin esquema y 6 ERP', () => {
+  it('trae el núcleo, disponible y sin dependencias; 8 activables y planeados los 9 sin esquema y 5 ERP', () => {
     const nucleo = moduloPorSlug(NUCLEO)
     expect(nucleo).toBeDefined()
     expect(nucleo?.estado).toBe('disponible')
     expect(nucleo?.depende).toEqual([])
-    expect(MODULOS.filter((m) => m.estado === 'disponible').map((m) => m.slug)).toEqual(['nucleo', 'ia', 'correo', 'productos', 'crm', 'terceros', 'inventario'])
-    expect(MODULOS.filter((m) => m.estado === 'planeado').map((m) => m.slug)).toEqual([...SIN_ESQUEMA, ...ERP.filter((s) => s !== 'inventario')])
+    expect(MODULOS.filter((m) => m.estado === 'disponible').map((m) => m.slug)).toEqual(['nucleo', 'ia', 'correo', 'productos', 'crm', 'terceros', 'inventario', 'compras'])
+    expect(MODULOS.filter((m) => m.estado === 'planeado').map((m) => m.slug)).toEqual([...SIN_ESQUEMA, ...ERP.filter((s) => s !== 'inventario' && s !== 'compras')])
   })
 
   // D-1 (PP-DEC-21): un módulo activable no puede prometer un esquema que no existe
@@ -195,8 +196,8 @@ describe('helpers puros', () => {
   })
 
   it('validarActivacion rechaza un módulo planeado (ERP o sin esquema) o desconocido', () => {
-    expect(validarActivacion(['productos', 'terceros'], 'compras').ok).toBe(false)
-    expect(validarActivacion(['productos', 'terceros'], 'compras').errores[0]).toMatch(/planeado/)
+    expect(validarActivacion(['productos', 'terceros'], 'ventas').ok).toBe(false)
+    expect(validarActivacion(['productos', 'terceros'], 'ventas').errores[0]).toMatch(/planeado/)
     expect(validarActivacion([], 'calendario').errores).toEqual(['módulo planeado, todavía sin fase: calendario'])
     expect(validarActivacion(['productos'], 'cotizador').ok).toBe(false)
     expect(validarActivacion([], 'nada').errores[0]).toMatch(/desconocido/)
@@ -269,6 +270,47 @@ describe('helpers puros', () => {
     // Devuelven copias: mutarlas no toca el registro
     accionesDe('calendario').pop()
     expect(accionesDe('calendario')).toContain('delete-event')
+  })
+})
+
+// 7.1 de compras.md: las declaraciones `puentes` del registro
+describe('puentes entre módulos', () => {
+  const existe = (a: string) => existsSync(ESQUEMA + a)
+
+  it('las declaraciones del registro real cumplen las reglas', () => {
+    expect(erroresDePuentes(MODULOS, existe)).toEqual([])
+  })
+
+  it('cada regla detecta su fallo en un registro de prueba', () => {
+    // inventario (24-inventario.sql) integra compras y ventas; ventas queda
+    // planeado. Los demás módulos van sin sus puentes reales: solo cuenta el
+    // de prueba
+    const base = moduloPorSlug('inventario')!
+    const con = (puentes: Record<string, string[]>, extra: Partial<typeof base> = {}) => {
+      const otros = MODULOS.filter((m) => m.slug !== 'inventario').map((m) => ({ ...m, puentes: undefined }))
+      return erroresDePuentes([...otros, { ...base, ...extra, puentes }], (a) => a === '24b-puente.sql')
+    }
+    const solo = (e: string[], texto: RegExp) => expect(e.filter((x) => texto.test(x))).toHaveLength(1)
+
+    expect(con({ crm: ['24b-puente.sql'] }, { estado: 'planeado' })).toEqual(['inventario.puentes.crm: crm no está en integra'])
+    solo(con({ ventas: [] }, { estado: 'planeado' }), /lista vacía/)
+    solo(con({ ventas: ['24b-puente.sql', '24b-puente.sql'] }, { estado: 'planeado' }), /repetidos/)
+    solo(con({ ventas: ['25b-puente.sql'] }, { estado: 'planeado' }), /25b-puente\.sql no empieza por el número/)
+    solo(con({ ventas: ['24-puente.sql'] }, { estado: 'planeado' }), /24-puente\.sql no empieza por el número/)
+    // Disponible: el archivo debe existir
+    solo(con({ ventas: ['24c-falta.sql'] }, { integra: ['ventas'] }), /falta supabase\/esquema\/24c-falta\.sql/)
+    expect(con({ ventas: ['24c-falta.sql'] }, { estado: 'planeado' })).toEqual([])
+    // Disponible con el otro planeado
+    solo(con({ ventas: ['24b-puente.sql'] }), /ventas está planeado/)
+    // La pareja la declaran los dos
+    const pareja = erroresDePuentes(
+      [
+        { ...base, puentes: { terceros: ['24b-puente.sql'] }, integra: ['terceros'] },
+        { ...moduloPorSlug('terceros')!, puentes: { inventario: ['25b-puente.sql'] }, integra: ['inventario'] },
+      ],
+      () => true
+    )
+    expect(pareja.filter((x) => /los dos módulos/.test(x))).toHaveLength(2)
   })
 })
 

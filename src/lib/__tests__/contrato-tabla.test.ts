@@ -38,6 +38,7 @@ const EXENTAS: Record<string, string> = {
   inventario_saldos: 'estado derivado del libro: solo lo escribe inventario_aplicar',
   inventario_costos: 'estado derivado del libro: solo lo escribe inventario_aplicar',
   terceros_cambios: 'historial con supresión: solo lo escribe terceros_registrar_cambio, con autor_id y created_at propios',
+  compras_ordenes_impuestos: 'desglose derivado: solo lo escribe compras_orden_cambiar al emitir y lo borra al devolver',
 }
 
 // Columnas del contrato que una tabla omite (contrato_aplicar(tabla, sin))
@@ -69,6 +70,18 @@ const PARCIALES: Record<string, Record<string, string>> = {
   },
   terceros_contactos: {
     archivado_en: 'un contacto se borra para que sus datos salgan de verdad (Ley 1581), no se archiva',
+  },
+  compras_ordenes: {
+    archivado_en: 'un documento se borra en borrador o se anula; no se archiva',
+  },
+  compras_ordenes_lineas: {
+    archivado_en: 'una línea se quita del borrador; no se archiva',
+  },
+  compras_recepciones: {
+    archivado_en: 'un documento se borra en borrador o se anula; no se archiva',
+  },
+  compras_recepciones_lineas: {
+    archivado_en: 'una línea se quita del borrador; no se archiva',
   },
 }
 

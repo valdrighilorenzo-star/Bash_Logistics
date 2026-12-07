@@ -499,14 +499,14 @@ describe('supabase/pruebas/rls-simulacion.sql', () => {
     expect(sim.match(/^do \$\$$/gm)?.length).toBe(sim.match(/^end \$\$;$/gm)?.length)
   })
 
-  it('tiene las secciones 0 a 23 y la 0 lee instalador.cuentas_prueba', () => {
-    for (let n = 0; n <= 23; n++) expect(sim).toContain(`-- ============ ${n}) `)
+  it('tiene las secciones 0 a 24 y la 0 lee instalador.cuentas_prueba', () => {
+    for (let n = 0; n <= 24; n++) expect(sim).toContain(`-- ============ ${n}) `)
     expect(bloques.find((b) => b.startsWith('-- ============ 0) '))).toMatch(/from instalador\.cuentas_prueba where rol = 'qa'/)
   })
 
   it('cada sección después de la 0 se niega a correr suelta', () => {
     const secciones = bloques.filter((b) => /^-- ============ [1-9]\d*\) /.test(b))
-    expect(secciones.length).toBe(23)
+    expect(secciones.length).toBe(24)
     for (const s of secciones) expect(s).toMatch(/current_setting\('rls\.txid', true\) is distinct from txid_current\(\)::text then\s+raise exception/)
   })
 
@@ -1516,6 +1516,205 @@ describe('esquema: 25-terceros', () => {
     expect(s23).toContain("perform public.terceros_aplicar_referencia('public.prueba_rls_ter_opc', 'compras', false);")
     expect(s23).toContain('from generate_series(1, 500) g), true) x')
     expect(s23).toMatch(/v_ms < 6000/)
+  })
+
+  it('las secciones 23 y 24 de rls-simulacion tienen red: un error sin capturar es FALLA del caso en curso y la simulación sigue', () => {
+    const s24 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 24) '))!
+    for (const [n, s] of [['23', s23], ['24', s24]] as const) {
+      expect(s, n).toContain(`v_caso text := '${n}';`)
+      expect(s, n).toMatch(new RegExp(`exception when others then\\s+get stacked diagnostics v_x = message_text, w = pg_exception_context;\\s+r := r \\|\\| E'\\\\nFALLA   ' \\|\\| rpad\\(v_caso, 6\\) \\|\\| 'error sin capturar; la sección ${n} se corta aquí`))
+      // La red cierra antes de volcar el resultado
+      expect(s.lastIndexOf(`la sección ${n} se corta aquí`), n).toBeLessThan(s.lastIndexOf("perform set_config('rls.res'"))
+      const casos = [...s.matchAll(new RegExp(`\\n +-- (${n}\\.\\d+) `, 'g'))].map((m) => m[1])
+      const marcas = [...s.matchAll(new RegExp(`v_caso := '(${n}\\.\\d+)';`, 'g'))].map((m) => m[1])
+      expect(marcas, n).toEqual(casos)
+    }
+    // 23.11 llama terceros_rol_asegurar como postgres por la función que
+    // captura el error, y 23.3 crea v_t1 si el alta de la miembro no entró
+    expect(s23).not.toContain('perform public.terceros_rol_asegurar(')
+    expect(s23).toContain("v_t1 creado como postgres para los casos que siguen")
+  })
+})
+
+// Quita los cuerpos $$…$$ (plpgsql, sql y bloques do): lo que queda es el
+// DDL que se ejecuta siempre al aplicar el archivo
+const sinCuerpos = (sql: string) => sql.replace(/\$\$[\s\S]*?\$\$/g, '$$$$')
+
+describe('esquema: 29-compras', () => {
+  const sql = archivos.find((x) => x.nombre === '29-compras.sql')!.sql
+  const cuerpo = (nombre: string) => new RegExp(`function\\s+public\\.${nombre}\\([^)]*\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$`, 'i').exec(sql)![1]
+  const sentencias = sql.split(';').map((s) => s.trim())
+  const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+  const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
+  const s24 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 24) '))!
+
+  it('cada tabla del registro compras se crea en el archivo y lleva aplicar_politica_modulo', async () => {
+    const { tablasDe, moduloPorSlug } = await import('../modulos')
+    const lista = tablasDe('compras')
+    expect(lista.length).toBe(5)
+    expect(moduloPorSlug('compras')!.sql).toBe('29-compras.sql')
+    expect(tablas(sql).sort()).toEqual([...lista].sort())
+    for (const t of lista) {
+      expect(sql, t).toMatch(new RegExp(`select\\s+public\\.aplicar_politica_modulo\\('public\\.${t}',\\s*array\\['compras'\\]\\);`, 'i'))
+    }
+    expect(sql.search(/select\s+public\.aplicar_exigir_mfa\(\);/i)).toBeLessThan(sql.lastIndexOf('do $$'))
+  })
+
+  it('las únicas security definer son las dos de la API; los triggers y compras_aprobadores, cerrados también a la service role', () => {
+    expect(funciones(sql).filter((f) => f.definer).map((f) => f.nombre).sort()).toEqual(['compras_orden_cambiar', 'compras_recepcion_cambiar'])
+    for (const f of funciones(sql).filter((x) => x.esTrigger)) {
+      expect(revocaA(sql, f.nombre, 'public,\\s*anon,\\s*authenticated,\\s*service_role'), f.nombre).toBe(true)
+    }
+    expect(revocaA(sql, 'compras_aprobadores', 'public,\\s*anon,\\s*authenticated,\\s*service_role')).toBe(true)
+    expect(sql).not.toMatch(/grant\s+execute\s+on\s+function\s+public\.compras_aprobadores/i)
+    for (const f of funciones(sql)) expect(f.cabecera, f.nombre).toMatch(/set search_path = public, pg_temp/)
+  })
+
+  it('las dos definer comprueban sesión, módulo, lectura, permiso y segundo factor antes de bloquear nada', () => {
+    for (const [f, permiso] of [['compras_orden_cambiar', 'has_perm(v_permiso)'], ['compras_recepcion_cambiar', "has_perm('recibir_compras')"]]) {
+      const c = cuerpo(f)
+      const guarda = c.indexOf("auth.uid() is null or not public.has_modulo('compras') or not public.puede_ver_app('compras')")
+      expect(guarda, f).toBeGreaterThan(-1)
+      expect(c.indexOf(permiso), f).toBeGreaterThan(guarda)
+      expect(c.indexOf('public.mfa_ok()'), f).toBeGreaterThan(guarda)
+      expect(guarda, f).toBeLessThan(c.indexOf('for update'))
+      expect(c, f).toContain("hint = 'compras_sin_permiso'")
+      expect(c, f).toMatch(/exception\s+when lock_not_available or deadlock_detected then\s+raise exception[\s\S]*?errcode = sqlstate, hint = 'compras_ocupado'/)
+    }
+  })
+
+  it('la recepción bloquea antes que la orden, y las líneas de la orden antes de comparar lo recibido', () => {
+    const c = cuerpo('compras_recepcion_cambiar')
+    const orden = ['from public.compras_recepciones k where k.id = p_id for update', 'from public.compras_ordenes k where k.id = rc.orden_id for update',
+                   'order by l.orden, l.id for update', 'where l.orden_id = o.id order by l.id for update', 'order by k.id for share',
+                   "hint = 'compras_sobre_recepcion'", 'public.inventario_entrada_externa(']
+    const pos = orden.map((x) => c.indexOf(x))
+    for (const [i, p] of pos.entries()) expect(p, orden[i]).toBeGreaterThan(-1)
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos)
+    expect(c.indexOf("public.puede_ver_app('inventario')")).toBeLessThan(c.indexOf('public.series_siguiente('))
+    expect(c).toContain("round(ol.precio_unitario / ol.factor, 4)")
+  })
+
+  it('emitir bloquea líneas, productos y tercero, compara la huella y pide número una sola vez', () => {
+    const c = cuerpo('compras_orden_cambiar')
+    const orden = ["perform public.bloqueo_exigir(o.fecha, 'global');", 'order by l.orden, l.id for update', 'public.compras_orden_huella(p_id) is distinct from p_version',
+                   'order by k.id for share', 'from public.terceros t where t.id = o.tercero_id for share', 'from public.compras_orden_desglose(p_id) d',
+                   "coalesce(k.numero, public.series_siguiente('compras_orden', o.fecha))", "public.terceros_rol_asegurar(o.tercero_id, 'proveedor')",
+                   "public.aplicar_transicion('compras_orden', p_id, 'borrador', v_hacia)"]
+    const pos = orden.map((x) => c.indexOf(x))
+    for (const [i, p] of pos.entries()) expect(p, orden[i]).toBeGreaterThan(-1)
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos)
+    expect(c).toContain("public.compras_aprobadores(coalesce(o.autores, '{}')) > 0")
+    expect(c).toContain("hint = 'compras_autoaprobacion'")
+    // Anular no pide la fecha de bloqueo (decisión 11.11): solo emitir
+    expect(c.match(/bloqueo_exigir\(/g)?.length).toBe(1)
+  })
+
+  it('las líneas pasan por productos_aplicar_linea, la orden por terceros_aplicar_referencia, y sus triggers van en orden', () => {
+    expect(sql).toContain("select public.productos_aplicar_linea('public.compras_ordenes_lineas', 'compras', true);")
+    expect(sql).toContain("select public.productos_aplicar_linea('public.compras_recepciones_lineas', 'compras', false);")
+    expect(sql).toContain("select public.terceros_aplicar_referencia('public.compras_ordenes', 'compras');")
+    expect('compras_orden_validar' < 'terceros_referencia_preparar').toBe(true)
+    expect('compras_recepcion_linea_preparar' < 'productos_linea_preparar').toBe(true)
+    for (const t of ['validar_compras_orden_linea', 'validar_compras_recepcion_linea']) {
+      expect(t > 'productos_linea_preparar' && t < 'zy_estados_guardia', t).toBe(true)
+    }
+    expect(sql).toMatch(/before insert or delete or update of orden, producto_id, unidad, cantidad, precio_unitario, impuesto, notas\s+on public\.compras_ordenes_lineas/)
+    expect(cuerpo('compras_orden_linea_validar')).toMatch(/where o\.id = v_orden for share;/)
+    expect(cuerpo('compras_recepcion_linea_validar')).toMatch(/where k\.id = v_recepcion for share;/)
+    expect(cuerpo('compras_recepcion_linea_validar')).toContain('new.factor := l.factor;')
+  })
+
+  it('no nombra Existencias fuera de cuerpos plpgsql y ninguna función escribe audit_log', () => {
+    expect(sinCuerpos(sql)).not.toMatch(/\binventario_/)
+    for (const f of funciones(sql)) expect(cuerpo(f.nombre), f.nombre).not.toMatch(/insert into public\.audit_log/i)
+  })
+
+  it('ningún grant ni política para anon, ninguna abre con true y la API no escribe lo que no debe', () => {
+    for (const s of sentencias.filter((x) => /^(grant|create\s+policy)\b/i.test(x))) expect(s).not.toMatch(/\banon\b/i)
+    expect(sql).not.toMatch(/using\s*\(\s*true\s*\)/i)
+    expect(sql).not.toMatch(/with\s+check\s*\(\s*true\s*\)/i)
+    expect(sql).not.toMatch(/grant\s+(?!select\b)[^;]*on\s+table\s+(?:[\w.]+,\s*)*public\.compras_ordenes_impuestos\b/i)
+    const orden = /grant update \(([^)]*)\)\s+on table public\.compras_ordenes to/.exec(sql)![1]
+    for (const c of ['estado', 'numero', 'total', 'autores', 'editores', 'aprobacion']) expect(orden).not.toMatch(new RegExp(`\\b${c}\\b`))
+    const lineas = /grant update \(([^)]*)\)\s+on table public\.compras_ordenes_lineas to/.exec(sql)![1]
+    for (const c of ['subtotal', 'cantidad_recibida_base', 'porcentaje_impuesto', 'orden_id']) expect(lineas).not.toMatch(new RegExp(`\\b${c}\\b`))
+    for (const t of ['compras_ordenes', 'compras_ordenes_lineas', 'compras_recepciones', 'compras_recepciones_lineas']) {
+      expect(sql, t).toMatch(new RegExp(`grant insert \\(id, [^)]*\\)\\s+on table public\\.${t} to authenticated`))
+    }
+  })
+
+  it('estados, transiciones y series del diseño', () => {
+    expect(sql).toMatch(/select public\.estados_registrar\('compras_orden', 'public\.compras_ordenes'\);/)
+    expect(sql).toMatch(/select public\.estados_registrar\('compras_recepcion', 'public\.compras_recepciones'\);/)
+    expect(sql).toContain("('compras_orden', 'por_aprobar', 'borrador', 'aprobar_compras')")
+    expect(sql).toContain("('compras_orden', 'recibida', 'aprobada', 'recibir_compras')")
+    expect(sql).toContain("('compras_orden', 'OC-', 5, 'con_huecos')")
+    expect(sql).toContain("('compras_recepcion', 'RC-', 5, 'con_huecos')")
+  })
+
+  it('verificar.sql trae las 50 a 60 de Compras, OMITIDO si no está instalado', () => {
+    for (let n = 50; n <= 60; n++) expect(verificar, String(n)).toMatch(new RegExp(`select ${n},\\s+'compras: `))
+    expect(verificar.match(/'Compras no está instalado \(29-compras\.sql\)'/g)?.length).toBe(11)
+    expect(verificar).toMatch(/to_regclass\('public\.compras_ordenes'\) is not null as existe/)
+    for (const f of ['public.inventario_externa_guardia()', 'public.inventario_entrada_externa(text,uuid,uuid,date,jsonb,text)',
+                     'public.inventario_anular_externa(text,uuid,text)']) expect(verificar).toContain(`'${f}'`)
+  })
+
+  it('la sección 24 de rls-simulacion sale OMITIDO sin 29-compras.sql, actúa por RPC y trae los casos del diseño', () => {
+    expect(s24).toContain('OMITIDO 24    compras · falta 29-compras.sql')
+    for (let n = 1; n <= 43; n++) expect(s24, `24.${n}`).toContain(`'24.${n}${n < 10 ? '  ' : ' '}`)
+    expect(s24).toContain('perform public.compras_orden_cambiar(p_id, p_accion, v_h, p_motivo);')
+    expect(s24).toContain('perform public.compras_recepcion_cambiar(p_id, p_accion, p_motivo);')
+    expect(s24).toContain("delete from public.user_roles ur where ur.user_id not in (v_miembro, v_admin);")
+    expect(s24).toContain('generate_series(1, 500)')
+    expect(s24).toMatch(/v_ms < 4000 and v_ms2 < 6000/)
+  })
+})
+
+describe('esquema: 24b-inventario-externa y 29b-compras-inventario', () => {
+  const b24 = archivos.find((x) => x.nombre === '24b-inventario-externa.sql')!.sql
+  const b29 = archivos.find((x) => x.nombre === '29b-compras-inventario.sql')!.sql
+  const cuerpo = (sql: string, nombre: string) => new RegExp(`function\\s+public\\.${nombre}\\([^)]*\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$`, 'i').exec(sql)![1]
+
+  it('24b: las dos externas y la guarda son invoker con search_path y cerradas a los cuatro roles', () => {
+    expect(funciones(b24).map((f) => f.nombre).sort()).toEqual(['inventario_anular_externa', 'inventario_entrada_externa', 'inventario_externa_guardia'])
+    for (const f of funciones(b24)) {
+      expect(f.definer, f.nombre).toBe(false)
+      expect(f.cabecera, f.nombre).toMatch(/set search_path = public, pg_temp/)
+      expect(revocaA(b24, f.nombre, 'public,\\s*anon,\\s*authenticated,\\s*service_role'), f.nombre).toBe(true)
+    }
+    expect(b24).not.toMatch(/grant\s+execute/i)
+    expect(cuerpo(b24, 'inventario_entrada_externa')).toContain('perform public.inventario_aplicar(v_id, false, null);')
+    expect(cuerpo(b24, 'inventario_anular_externa')).toContain('perform public.inventario_aplicar(v_id, true, p_motivo);')
+  })
+
+  it('24b: la guarda lee la pila de llamadas, cierra el paso con una homónima y va antes de zy_estados_guardia', () => {
+    const c = cuerpo(b24, 'inventario_externa_guardia')
+    expect(c).toContain('get diagnostics v_pila = pg_context;')
+    expect(c).toContain("v_pila ~ '\\n[^\\n\"]* (public\\.)?inventario_anular_externa\\(text,uuid,text\\) '")
+    expect(c).toContain("p.pronamespace <> 'public'::pg_catalog.regnamespace")
+    expect(c).not.toMatch(/set_config|current_setting/)
+    expect(c).toContain("hint = 'inventario_origen_externo'")
+    expect('inventario_externa_guardia' < 'zy_estados_guardia').toBe(true)
+    expect(b24).toMatch(/create trigger inventario_externa_guardia before update on public\.inventario_documentos/)
+  })
+
+  it('29b: solo el bloqueo asesor, las llaves, sus índices y la guarda de desactivación, sin quitar llaves', () => {
+    expect(b29).toContain("perform pg_advisory_xact_lock(hashtext('bl.instalador.puente'));")
+    expect(b29).not.toMatch(/drop\s+constraint/i)
+    expect(b29).not.toMatch(/create\s+policy|grant\s+/i)
+    expect(funciones(b29).map((f) => f.nombre)).toEqual(['compras_inventario_desactivar_guardia'])
+    expect(revocaA(b29, 'compras_inventario_desactivar_guardia', 'public,\\s*anon,\\s*authenticated,\\s*service_role')).toBe(true)
+    expect(b29).toMatch(/create trigger compras_inventario_desactivar_guardia before update or delete on public\.modulos_instalacion/)
+    expect(cuerpo(b29, 'compras_inventario_desactivar_guardia')).toContain("hint = 'compras_existencias_vinculadas'")
+    for (const k of ['compras_recepciones_bodega_id_fkey', 'compras_recepciones_entrada_id_fkey']) expect(b29).toContain(`'${k}'`)
+    expect(b29).toMatch(/foreign key \(%I\) references %s \(id\) on delete restrict/)
+  })
+
+  it('el puente lo declara Compras en el registro y existe', async () => {
+    const { moduloPorSlug } = await import('../modulos')
+    expect(moduloPorSlug('compras')!.puentes).toEqual({ inventario: ['29b-compras-inventario.sql'] })
   })
 })
 

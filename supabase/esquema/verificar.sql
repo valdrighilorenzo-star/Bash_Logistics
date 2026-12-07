@@ -5,12 +5,13 @@
 -- instalación. Las comprobaciones que leen las filas de modulos_instalacion
 -- contra el registro src/lib/modulos.ts (slugs, límites, dependencias) las
 -- hace aplicar.mjs después de esta consulta (comprobarModulos, números 9 a
--- 11; las de aquí siguen con la 12 a la 48), porque una consulta suelta no
+-- 11; las de aquí siguen con la 12 a la 60), porque una consulta suelta no
 -- puede nombrar una tabla que quizá no existe todavía. Las de Productos (19
 -- a 26) salen OMITIDO si el módulo no está instalado y leen sus datos con
 -- query_to_xml y consultas fijas, como la 18; la 29 (fecha de bloqueo), si
--- falta 09d-bloqueo.sql, y las de Existencias (30 a 42) y Terceros (43 a
--- 48), si el módulo no está instalado, con el mismo método.
+-- falta 09d-bloqueo.sql, y las de Existencias (30 a 42), Terceros (43 a
+-- 48) y Compras (50 a 60, la 58 también sin Existencias), si el módulo no
+-- está instalado, con el mismo método.
 with
 tablas as (
   select c.oid, c.relname, c.relrowsecurity
@@ -619,7 +620,9 @@ inventario_30 as (
   from unnest(array['public.inventario_aplicar(uuid,boolean,text)', 'public.inventario_bodegas_validar()',
                     'public.inventario_documentos_validar()', 'public.inventario_linea_validar()',
                     'public.inventario_linea_costo_validar()', 'public.inventario_niveles_validar()',
-                    'public.inventario_libro_inmutable()', 'public.inventario_producto_validar()']) as x(firma)
+                    'public.inventario_libro_inmutable()', 'public.inventario_producto_validar()',
+                    'public.inventario_externa_guardia()', 'public.inventario_entrada_externa(text,uuid,uuid,date,jsonb,text)',
+                    'public.inventario_anular_externa(text,uuid,text)']) as x(firma)
   cross join unnest(array['authenticated', 'service_role']) as r(rol)
   where has_function_privilege(r.rol, to_regprocedure(x.firma), 'execute')
   union all
@@ -923,6 +926,379 @@ terceros_47 as (
                                          else ' opcional sin su check de copias' end as motivo
   from terceros_referencias r
   where r.confdeltype <> 'r' or not r.con_trigger or not r.con_indice or r.copias <> 4 or (r.opcional and not r.con_check)
+),
+-- Compras (29-compras.sql): solo si está instalado; la 58 además con
+-- Existencias (24-inventario.sql). Los datos se leen con query_to_xml y una
+-- consulta fija por comprobación, con una columna por dato. query_to_xml
+-- escapa < > y &: el texto que sale de ahí se desescapa antes de mostrarse
+-- (el punto y coma de cada entidad va como chr(59): el archivo es una sola
+-- sentencia)
+hay_compras as (
+  select to_regclass('public.compras_ordenes') is not null as existe,
+         to_regclass('public.compras_ordenes') is not null and to_regclass('public.inventario_documentos') is not null
+           and to_regclass('public.modulos_instalacion') is not null as con_inventario
+),
+compras_xml as (
+  select
+    case when (select existe from hay_compras) then query_to_xml(
+      'select (select string_agg(s.clave || '':'' || s.categoria || '':'' || s.inicial::text, '','' order by s.clave)
+                 from public.estados s where s.entidad = ''compras_orden'') as eo,
+              (select string_agg(t.desde || ''/'' || t.hacia || '':'' || t.permiso, '','' order by t.desde, t.hacia)
+                 from public.estados_transiciones t where t.entidad = ''compras_orden'') as tro,
+              (select string_agg(s.clave || '':'' || s.categoria || '':'' || s.inicial::text, '','' order by s.clave)
+                 from public.estados s where s.entidad = ''compras_recepcion'') as er,
+              (select string_agg(t.desde || ''/'' || t.hacia || '':'' || t.permiso, '','' order by t.desde, t.hacia)
+                 from public.estados_transiciones t where t.entidad = ''compras_recepcion'') as trr,
+              (select count(*) from public.estados_entidades e
+                where (e.entidad = ''compras_orden'' and e.tabla = ''public.compras_ordenes''::regclass)
+                   or (e.entidad = ''compras_recepcion'' and e.tabla = ''public.compras_recepciones''::regclass)) as ent,
+              (select count(*) from public.series s
+                where s.clave in (''compras_orden'', ''compras_recepcion'') and s.modo = ''con_huecos'' and s.reinicio = ''nunca'') as ser',
+      false, false, '') end as x52,
+    -- 54: lo recibido de cada línea contra la suma de las recepciones
+    -- publicadas; full outer join con coalesce
+    case when (select existe from hay_compras) then query_to_xml(
+      'select count(*) as n
+         from public.compras_ordenes_lineas l
+         full outer join (select rl.orden_linea_id, sum(rl.cantidad_base) as q
+                            from public.compras_recepciones_lineas rl
+                            join public.compras_recepciones r on r.id = rl.recepcion_id and r.estado = ''publicada''
+                           group by rl.orden_linea_id) x on x.orden_linea_id = l.id
+        where coalesce(l.cantidad_recibida_base, 0) <> coalesce(x.q, 0)',
+      false, false, '') end as x54,
+    case when (select existe from hay_compras) then query_to_xml(
+      'select (select count(*) from public.compras_ordenes_lineas l where l.cantidad_recibida_base > l.cantidad_base) as a,
+              (select count(*) from public.compras_ordenes o
+                where o.estado in (''borrador'', ''por_aprobar'', ''aprobada'', ''anulada'')
+                  and exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base > 0)) as b,
+              (select count(*) from public.compras_ordenes o
+                where o.estado = ''recibida''
+                  and exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base < l.cantidad_base)) as c,
+              (select count(*) from public.compras_ordenes o
+                where o.estado = ''recibida_parcial''
+                  and (not exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base > 0)
+                       or not exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base < l.cantidad_base))) as d,
+              (select count(*) from public.compras_recepciones r join public.compras_ordenes o on o.id = r.orden_id
+                where r.estado = ''publicada'' and o.estado in (''borrador'', ''por_aprobar'')) as e',
+      false, false, '') end as x55,
+    case when (select existe from hay_compras) then query_to_xml(
+      'select (select count(*) from public.compras_ordenes o
+                where o.estado = ''borrador''
+                  and (o.total is not null or exists (select 1 from public.compras_ordenes_impuestos k where k.orden_id = o.id))) as a,
+              (select count(*) from public.compras_ordenes o where o.estado <> ''borrador'' and o.total is null) as b,
+              (select string_agg(coalesce(o.numero, o.id::text), '', '' order by o.numero)
+                 from public.compras_ordenes o
+                where o.estado <> ''borrador''
+                  and o.subtotal is distinct from (select coalesce(sum(l.subtotal), 0) from public.compras_ordenes_lineas l where l.orden_id = o.id)) as c,
+              (select count(distinct coalesce(t.orden_id, d.orden_id))
+                 from (select k.orden_id, k.impuesto, k.porcentaje, k.base, k.valor from public.compras_ordenes_impuestos k) t
+                 full outer join (select o.id as orden_id, g.impuesto, g.porcentaje, g.base, g.valor
+                                    from public.compras_ordenes o cross join lateral public.compras_orden_desglose(o.id) g
+                                   where o.estado <> ''borrador'') d
+                   on d.orden_id = t.orden_id and d.impuesto = t.impuesto and d.porcentaje = t.porcentaje
+                where t.base is distinct from d.base or t.valor is distinct from d.valor) as d,
+              (select string_agg(coalesce(o.numero, o.id::text), '', '' order by o.numero)
+                 from public.compras_ordenes o
+                where o.estado <> ''borrador''
+                  and o.impuestos is distinct from (select coalesce(sum(k.valor), 0) from public.compras_ordenes_impuestos k where k.orden_id = o.id)) as e,
+              (select string_agg(coalesce(o.numero, o.id::text), '', '' order by o.numero)
+                 from public.compras_ordenes o
+                where o.estado <> ''borrador'' and o.total is distinct from o.subtotal + o.impuestos) as f',
+      false, false, '') end as x56,
+    -- 57: una anulada sin aprobar (venía de por aprobar) no tiene aprobación
+    case when (select existe from hay_compras) then query_to_xml(
+      'select (select count(*) from public.compras_ordenes o
+                where o.estado not in (''borrador'', ''por_aprobar'') and not (o.estado = ''anulada'' and o.aprobada_en is null)
+                  and o.umbral_aprobacion is not null and o.total > o.umbral_aprobacion
+                  and o.aprobacion is distinct from ''aprobador'' and o.aprobacion is distinct from ''autoaprobada'') as a,
+              (select count(*) from public.compras_ordenes o
+                where o.estado <> ''borrador''
+                  and (o.autores is null
+                       or (o.created_by is not null and not (o.created_by = any (o.autores)))
+                       or (o.emitida_por is not null and not (o.emitida_por = any (o.autores))))) as b,
+              (select count(*) from public.compras_ordenes o
+                where o.aprobacion = ''aprobador'' and o.aprobada_por = any (coalesce(o.autores, ''{}''))) as c,
+              (select count(*) from public.compras_ordenes o
+                where o.aprobacion = ''autoaprobada'' and not (o.aprobada_por = any (coalesce(o.autores, ''{}'')))) as d,
+              (select count(*) from public.compras_ordenes o where o.aprobacion = ''autoaprobada'') as e',
+      false, false, '') end as x57,
+    -- 58: activos, recepciones que movieron existencias y su entrada
+    case when (select con_inventario from hay_compras) then query_to_xml(
+      'select (select count(*) from public.modulos_instalacion m where m.slug in (''compras'', ''inventario'') and m.activo) as act,
+              (select count(*) from public.compras_recepciones r where r.mueve_existencias) as mueve,
+              (select count(*) from public.compras_recepciones r
+                where r.estado = ''publicada'' and r.mueve_existencias
+                  and not exists (select 1 from public.modulos_instalacion m where m.slug = ''inventario'' and m.activo)) as inactivo,
+              (select count(*) from public.compras_recepciones r
+                 left join public.inventario_documentos d on d.id = r.entrada_id
+                where r.mueve_existencias
+                  and (d.id is null or d.origen <> ''compras'' or d.origen_id is distinct from r.id
+                       or (r.estado = ''publicada'') <> (d.estado = ''publicado'') or (r.estado = ''anulada'') <> (d.estado = ''anulado''))) as entrada,
+              (select count(*)
+                 from (select r.id, rl.producto_id, sum(rl.cantidad_base) as q
+                         from public.compras_recepciones r
+                         join public.compras_recepciones_lineas rl on rl.recepcion_id = r.id
+                         join public.productos p on p.id = rl.producto_id and p.tipo = ''bien''
+                        where r.mueve_existencias group by r.id, rl.producto_id) a
+                 full outer join (select r.id, l.producto_id, sum(l.cantidad_base) as q
+                                    from public.compras_recepciones r
+                                    join public.inventario_lineas l on l.documento_id = r.entrada_id
+                                   where r.mueve_existencias group by r.id, l.producto_id) b
+                   on b.id = a.id and b.producto_id = a.producto_id
+                where coalesce(a.q, 0) <> coalesce(b.q, 0)) as suma',
+      false, false, '') end as x58,
+    case when (select existe from hay_compras) then query_to_xml(
+      'select (select count(*) from public.compras_ordenes o, public.instalacion i
+                where i.id = 1 and (o.total_moneda <> i.moneda_base or o.umbral_aprobacion_moneda <> i.moneda_base))
+            + (select count(*) from public.compras_ordenes_lineas l, public.instalacion i
+                where i.id = 1 and (l.precio_unitario_moneda <> i.moneda_base or l.subtotal_moneda <> i.moneda_base))
+            + (select count(*) from public.compras_ordenes_impuestos k, public.instalacion i
+                where i.id = 1 and (k.base_moneda <> i.moneda_base or k.valor_moneda <> i.moneda_base)) as n',
+      false, false, '') end as x60
+),
+compras_datos as (
+  select
+    (xpath('/table/row/eo/text()', x.x52))[1]::text as estados_orden,
+    (xpath('/table/row/tro/text()', x.x52))[1]::text as transiciones_orden,
+    (xpath('/table/row/er/text()', x.x52))[1]::text as estados_recepcion,
+    (xpath('/table/row/trr/text()', x.x52))[1]::text as transiciones_recepcion,
+    (xpath('/table/row/ent/text()', x.x52))[1]::text::int as entidades,
+    (xpath('/table/row/ser/text()', x.x52))[1]::text::int as series,
+    (xpath('/table/row/n/text()', x.x54))[1]::text::int as recibido,
+    (xpath('/table/row/a/text()', x.x55))[1]::text::int as e55_sobre,
+    (xpath('/table/row/b/text()', x.x55))[1]::text::int as e55_sin_recibir,
+    (xpath('/table/row/c/text()', x.x55))[1]::text::int as e55_recibida,
+    (xpath('/table/row/d/text()', x.x55))[1]::text::int as e55_parcial,
+    (xpath('/table/row/e/text()', x.x55))[1]::text::int as e55_recepcion,
+    (xpath('/table/row/a/text()', x.x56))[1]::text::int as t56_borrador,
+    (xpath('/table/row/b/text()', x.x56))[1]::text::int as t56_sin_totales,
+    replace(replace(replace((xpath('/table/row/c/text()', x.x56))[1]::text, '&lt' || chr(59), '<'), '&gt' || chr(59), '>'), '&amp' || chr(59), '&') as t56_subtotal,
+    (xpath('/table/row/d/text()', x.x56))[1]::text::int as t56_desglose,
+    replace(replace(replace((xpath('/table/row/e/text()', x.x56))[1]::text, '&lt' || chr(59), '<'), '&gt' || chr(59), '>'), '&amp' || chr(59), '&') as t56_impuestos,
+    replace(replace(replace((xpath('/table/row/f/text()', x.x56))[1]::text, '&lt' || chr(59), '<'), '&gt' || chr(59), '>'), '&amp' || chr(59), '&') as t56_total,
+    (xpath('/table/row/a/text()', x.x57))[1]::text::int as a57_sin_aprobacion,
+    (xpath('/table/row/b/text()', x.x57))[1]::text::int as a57_autores,
+    (xpath('/table/row/c/text()', x.x57))[1]::text::int as a57_aprobador,
+    (xpath('/table/row/d/text()', x.x57))[1]::text::int as a57_autoaprobada,
+    (xpath('/table/row/e/text()', x.x57))[1]::text::int as a57_autoaprobadas,
+    (xpath('/table/row/act/text()', x.x58))[1]::text::int as p58_activos,
+    (xpath('/table/row/mueve/text()', x.x58))[1]::text::int as p58_mueve,
+    (xpath('/table/row/inactivo/text()', x.x58))[1]::text::int as p58_inactivo,
+    (xpath('/table/row/entrada/text()', x.x58))[1]::text::int as p58_entrada,
+    (xpath('/table/row/suma/text()', x.x58))[1]::text::int as p58_suma,
+    (xpath('/table/row/n/text()', x.x60))[1]::text::int as otra_moneda
+  from compras_xml x
+),
+-- 50: las únicas definer compras_% son las dos de la API, todas con
+-- search_path y sin PUBLIC ni anon; compras_aprobadores, los triggers y la
+-- guarda del puente solo del dueño; las dos definer con sus comprobaciones
+compras_50 as (
+  select 'security definer compras_%: ' || coalesce(d.lista, 'ninguna') as motivo
+  from (select string_agg(p.proname, ', ' order by p.proname) as lista
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname like 'compras\_%' and p.prosecdef) d
+  where d.lista is distinct from 'compras_orden_cambiar, compras_recepcion_cambiar'
+  union all
+  select p.oid::regprocedure::text || ' sin search_path'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'compras\_%'
+    and not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%')
+  union all
+  select p.oid::regprocedure::text || ' ejecutable por PUBLIC'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'compras\_%'
+    and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                where x.grantee = 0 and x.privilege_type = 'EXECUTE')
+  union all
+  select p.oid::regprocedure::text || ' ejecutable por anon'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'compras\_%'
+    and (select hay_anon from roles) and has_function_privilege('anon', p.oid, 'execute')
+  union all
+  select x.firma || ' ejecutable por ' || r.rol
+  from unnest(array['public.compras_aprobadores(uuid[])', 'public.compras_orden_validar()', 'public.compras_orden_linea_validar()',
+                    'public.compras_recepcion_validar()', 'public.compras_recepcion_linea_preparar()',
+                    'public.compras_recepcion_linea_validar()', 'public.compras_inventario_desactivar_guardia()']) as x(firma)
+  cross join unnest(array['authenticated', 'service_role']) as r(rol)
+  where to_regprocedure(x.firma) is not null and has_function_privilege(r.rol, to_regprocedure(x.firma), 'execute')
+  union all
+  select x.firma || ' falta o no la ejecuta authenticated'
+  from unnest(array['public.compras_orden_cambiar(uuid,text,text,text)', 'public.compras_recepcion_cambiar(uuid,text,text)',
+                    'public.compras_orden_desglose(uuid)', 'public.compras_orden_huella(uuid)',
+                    'public.compras_ordenes_buscar(text,text,uuid,date,date,boolean,integer,integer)',
+                    'public.compras_pendiente(uuid)']) as x(firma)
+  where to_regprocedure(x.firma) is null or not has_function_privilege('authenticated', to_regprocedure(x.firma), 'execute')
+  union all
+  select x.firma || ' no nombra ' || g.guarda
+  from unnest(array['public.compras_orden_cambiar(uuid,text,text,text)', 'public.compras_recepcion_cambiar(uuid,text,text)']) as x(firma)
+  cross join unnest(array['has_modulo(''compras'')', 'mfa_ok()', 'bloqueo_exigir(', 'aplicar_transicion(']) as g(guarda)
+  join pg_proc p on p.oid = to_regprocedure(x.firma)
+  where position(g.guarda in p.prosrc) = 0
+  union all
+  select 'compras_orden_cambiar no nombra ' || g.guarda
+  from unnest(array['''edit_compras''', '''aprobar_compras''', 'compras_orden_huella(', 'compras_aprobadores(']) as g(guarda)
+  join pg_proc p on p.oid = to_regprocedure('public.compras_orden_cambiar(uuid,text,text,text)')
+  where position(g.guarda in p.prosrc) = 0
+  union all
+  select 'compras_recepcion_cambiar no nombra ' || g.guarda
+  from unnest(array['has_perm(''recibir_compras'')', 'puede_ver_app(''inventario'')', 'has_perm(''publicar_inventario'')',
+                    'compras_sobre_recepcion', 'compras_moneda']) as g(guarda)
+  join pg_proc p on p.oid = to_regprocedure('public.compras_recepcion_cambiar(uuid,text,text)')
+  where position(g.guarda in p.prosrc) = 0
+),
+-- 51: columnas cerradas a la API (también a la service role): las que no
+-- escribe nadie y las que solo se escriben al crear (la orden de una
+-- recepción o de una línea, la línea de la orden de una línea de
+-- recepción); el desglose sin ninguna escritura. Los privilegios de
+-- escritura se reconocen por no ser de lectura, como en la 31
+compras_51 as (
+  select distinct k.table_name || '.' || k.column_name || ': ' || lower(k.privilege_type) || ' para ' || k.grantee as motivo
+  from information_schema.column_privileges k
+  join (select 'compras_ordenes' as t,
+               unnest(array['estado', 'numero', 'subtotal', 'subtotal_moneda', 'impuestos', 'impuestos_moneda', 'total', 'total_moneda',
+                            'umbral_aprobacion', 'umbral_aprobacion_moneda', 'aprobacion', 'editores', 'autores', 'emitida_en',
+                            'emitida_por', 'aprobada_en', 'aprobada_por', 'devuelta_en', 'devuelta_por', 'devolucion_motivo',
+                            'cerrada_en', 'cerrada_por', 'cierre_motivo', 'anulada_en', 'anulada_por', 'anulacion_motivo']) as c,
+               false as al_crear
+        union all
+        select 'compras_ordenes_lineas', unnest(array['subtotal', 'subtotal_moneda', 'precio_unitario_moneda', 'porcentaje_impuesto',
+                                                     'cantidad_recibida_base']), false
+        union all
+        select 'compras_ordenes_lineas', 'orden_id', true
+        union all
+        select 'compras_recepciones', unnest(array['estado', 'numero', 'mueve_existencias', 'entrada_id', 'publicada_en', 'publicada_por',
+                                                  'anulada_en', 'anulada_por', 'anulacion_motivo']), false
+        union all
+        select 'compras_recepciones', 'orden_id', true
+        union all
+        select 'compras_recepciones_lineas', 'producto_id', false
+        union all
+        select 'compras_recepciones_lineas', unnest(array['orden_linea_id', 'recepcion_id']), true) x
+    on x.t = k.table_name and x.c = k.column_name
+  where k.table_schema = 'public' and k.grantee in ('anon', 'authenticated', 'service_role')
+    and k.privilege_type not in ('SELECT', 'REFERENCES')
+    and (not x.al_crear or k.privilege_type = upper('up' || 'date'))
+  union all
+  select distinct g.table_name || ': ' || lower(g.privilege_type) || ' para ' || g.grantee
+  from (select t.table_name, t.privilege_type, t.grantee from information_schema.role_table_grants t
+         where t.table_schema = 'public' and t.table_name = 'compras_ordenes_impuestos'
+        union
+        select k.table_name, k.privilege_type, k.grantee from information_schema.column_privileges k
+         where k.table_schema = 'public' and k.table_name = 'compras_ordenes_impuestos') g
+  where g.grantee in ('anon', 'authenticated', 'service_role') and g.privilege_type not in ('SELECT', 'REFERENCES', 'TRIGGER')
+  union all
+  select distinct t.table_name || ': truncate para ' || t.grantee
+  from information_schema.role_table_grants t
+  where t.table_schema = 'public' and t.table_name like 'compras\_%' and t.privilege_type = 'TRUNCATE'
+    and t.grantee in ('anon', 'authenticated', 'service_role')
+),
+-- 52: las dos entidades, sus estados con categoría, sus transiciones con su
+-- permiso, su guarda y las dos series con huecos
+compras_52 as (
+  select 'las entidades compras_orden y compras_recepcion no apuntan a sus tablas' as motivo
+  where (select entidades from compras_datos) is distinct from 2
+  union all
+  select 'estados de la orden: ' || coalesce((select estados_orden from compras_datos), 'ninguno')
+  where (select estados_orden from compras_datos) is distinct from
+        'anulada:anulado:false,aprobada:aprobado:false,borrador:borrador:true,cerrada:hecho:false,por_aprobar:en_curso:false,recibida:hecho:false,recibida_parcial:en_curso:false'
+  union all
+  select 'transiciones de la orden: ' || coalesce((select transiciones_orden from compras_datos), 'ninguna')
+  where (select transiciones_orden from compras_datos) is distinct from
+        'aprobada/anulada:edit_compras,aprobada/recibida:recibir_compras,aprobada/recibida_parcial:recibir_compras,'
+        'borrador/aprobada:edit_compras,borrador/por_aprobar:edit_compras,'
+        'por_aprobar/anulada:edit_compras,por_aprobar/aprobada:aprobar_compras,por_aprobar/borrador:aprobar_compras,'
+        'recibida/aprobada:recibir_compras,recibida/cerrada:edit_compras,recibida/recibida_parcial:recibir_compras,'
+        'recibida_parcial/aprobada:recibir_compras,recibida_parcial/cerrada:edit_compras,recibida_parcial/recibida:recibir_compras'
+  union all
+  select 'estados de la recepción: ' || coalesce((select estados_recepcion from compras_datos), 'ninguno')
+  where (select estados_recepcion from compras_datos) is distinct from 'anulada:anulado:false,borrador:borrador:true,publicada:hecho:false'
+  union all
+  select 'transiciones de la recepción: ' || coalesce((select transiciones_recepcion from compras_datos), 'ninguna')
+  where (select transiciones_recepcion from compras_datos)
+        is distinct from 'borrador/publicada:recibir_compras,publicada/anulada:recibir_compras'
+  union all
+  select 'falta zy_estados_guardia en ' || t.tabla
+  from unnest(array['compras_ordenes', 'compras_recepciones']) as t(tabla)
+  where not exists (select 1 from pg_trigger g
+                    where g.tgrelid = to_regclass('public.' || t.tabla) and g.tgname = 'zy_estados_guardia'
+                      and not g.tgisinternal and g.tgenabled <> 'D')
+  union all
+  select (select series from compras_datos)::text || ' de 2 series compras_* con huecos y sin reinicio'
+  where (select series from compras_datos) is distinct from 2
+),
+-- 53: llaves de Compras en restrict, salvo las tres cascadas documentadas
+-- (líneas y desglose de una orden, líneas de una recepción)
+compras_53 as (
+  select k.conrelid::regclass::text || '.' || k.conname as motivo
+  from pg_constraint k
+  join pg_class c on c.oid = k.conrelid
+  join pg_namespace n on n.oid = c.relnamespace
+  where k.contype = 'f' and n.nspname = 'public' and c.relname like 'compras\_%'
+    and k.confdeltype::text <> case when k.conname in ('compras_ordenes_lineas_orden_id_fkey', 'compras_ordenes_impuestos_orden_id_fkey',
+                                                       'compras_recepciones_lineas_recepcion_id_fkey')
+                                    then 'c' else 'r' end
+),
+-- 58: con los dos módulos activos o con recepciones que movieron
+-- existencias, la interfaz de 24b, las dos guardas y las llaves del 29b;
+-- Existencias activo mientras haya recepciones publicadas que lo movieron;
+-- cada recepción con su entrada en el estado que le corresponde, con su
+-- origen y con la misma cantidad por producto
+compras_58 as (
+  select 'falta ' || x.f as motivo
+  from unnest(array['public.inventario_entrada_externa(text,uuid,uuid,date,jsonb,text)', 'public.inventario_anular_externa(text,uuid,text)']) as x(f)
+  where to_regprocedure(x.f) is null
+  union all
+  select 'falta el trigger ' || x.g
+  from (values ('inventario_externa_guardia', 'public.inventario_documentos'),
+               ('compras_inventario_desactivar_guardia', 'public.modulos_instalacion')) as x(g, t)
+  where not exists (select 1 from pg_trigger g
+                    where g.tgrelid = to_regclass(x.t) and g.tgname = x.g and not g.tgisinternal and g.tgenabled <> 'D')
+  union all
+  select 'falta la llave ' || x.k
+  from unnest(array['compras_recepciones_bodega_id_fkey', 'compras_recepciones_entrada_id_fkey']) as x(k)
+  where not exists (select 1 from pg_constraint k
+                    where k.conrelid = to_regclass('public.compras_recepciones') and k.conname = x.k and k.contype = 'f'
+                      and k.confdeltype = 'r')
+),
+compras_58_datos as (
+  select (select p58_inactivo from compras_datos)::text || ' recepción(es) publicadas que movieron existencias con Existencias inactivo' as motivo
+  where coalesce((select p58_inactivo from compras_datos), 0) > 0
+  union all
+  select (select p58_entrada from compras_datos)::text || ' recepción(es) que movieron existencias sin su entrada o con una entrada que no corresponde'
+  where coalesce((select p58_entrada from compras_datos), 0) > 0
+  union all
+  select (select p58_suma from compras_datos)::text || ' producto(s) de recepciones con una cantidad distinta de la de su entrada'
+  where coalesce((select p58_suma from compras_datos), 0) > 0
+),
+-- 59: guardas de concurrencia en el código, porque una carrera no se
+-- provoca en una sola sesión. Como en la 40, los textos con «for» y el
+-- bloqueo exclusivo se arman por partes
+compras_59 as (
+  select 'compras_orden_cambiar sin ' || x.guarda as motivo
+  from unnest(array['where k.id = p_id for ' || 'up' || 'date', 'order by l.orden, l.id for ' || 'up' || 'date',
+                    'order by k.id for share', 'lock_not_available or deadlock_detected']) as x(guarda)
+  left join pg_proc p on p.oid = to_regprocedure('public.compras_orden_cambiar(uuid,text,text,text)')
+  where p.oid is null or position(x.guarda in p.prosrc) = 0
+  union all
+  select 'compras_recepcion_cambiar sin ' || x.guarda
+  from unnest(array['from public.compras_recepciones k where k.id = p_id for ' || 'up' || 'date',
+                    'from public.compras_ordenes k where k.id = rc.orden_id for ' || 'up' || 'date',
+                    'where l.orden_id = o.id order by l.id for ' || 'up' || 'date',
+                    'order by k.id for share', 'lock_not_available or deadlock_detected']) as x(guarda)
+  left join pg_proc p on p.oid = to_regprocedure('public.compras_recepcion_cambiar(uuid,text,text)')
+  where p.oid is null or position(x.guarda in p.prosrc) = 0
+  union all
+  select 'compras_recepcion_cambiar bloquea la orden antes que la recepción o compara lo recibido antes de bloquear las líneas de la orden'
+  from pg_proc p
+  where p.oid = to_regprocedure('public.compras_recepcion_cambiar(uuid,text,text)')
+    and (position('from public.compras_recepciones k where k.id = p_id for ' || 'up' || 'date' in p.prosrc)
+           > position('from public.compras_ordenes k where k.id = rc.orden_id for ' || 'up' || 'date' in p.prosrc)
+         or position('where l.orden_id = o.id order by l.id for ' || 'up' || 'date' in p.prosrc)
+           > position('compras_sobre_recepcion' in p.prosrc))
+  union all
+  select x.firma || ' no lee su documento for share'
+  from unnest(array['public.compras_orden_linea_validar()', 'public.compras_recepcion_linea_validar()']) as x(firma)
+  where not exists (select 1 from pg_proc p where p.oid = to_regprocedure(x.firma) and position('for share' in p.prosrc) > 0)
 )
 select orden, comprobacion, estado, detalle from (
   select 1 as orden,
@@ -1307,5 +1683,126 @@ select orden, comprobacion, estado, detalle from (
     case when not (select existe from hay_terceros) then 'Terceros no está instalado (25-terceros.sql)'
          when coalesce((select mismo_numero from terceros_datos), 0) = 0 then ''
          else (select mismo_numero from terceros_datos)::text || ' número(s) con más de un tipo: revisar si son la misma persona' end
+  union all
+  select 50,
+    'compras: dos security definer con sus comprobaciones, triggers y aprobadores solo del dueño, sin PUBLIC ni anon',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select count(*) from compras_50) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from compras_50), '') end
+  union all
+  select 51,
+    'compras: estado, número, totales, aprobación, rastros, lo recibido y el desglose cerrados a la API',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select count(*) from compras_51) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from compras_51), '') end
+  union all
+  select 52,
+    'compras: estados, transiciones, guardas y series de la orden y la recepción',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select count(*) from compras_52) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from compras_52), '') end
+  union all
+  select 53,
+    'compras: llaves con borrado restringido (restrict) salvo las tres cascadas documentadas',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select count(*) from compras_53) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from compras_53), '') end
+  union all
+  select 54,
+    'compras: lo recibido de cada línea igual a la suma de sus recepciones publicadas',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select recibido from compras_datos) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         when (select recibido from compras_datos) = 0 then ''
+         else (select recibido from compras_datos)::text || ' línea(s) con lo recibido distinto de sus recepciones publicadas' end
+  union all
+  select 55,
+    'compras: el estado de cada orden corresponde a lo recibido',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select e55_sobre + e55_sin_recibir + e55_recibida + e55_parcial + e55_recepcion from compras_datos) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else (select concat_ws(', ',
+                 case when e55_sobre > 0 then e55_sobre || ' línea(s) con más recibido que pedido' end,
+                 case when e55_sin_recibir > 0 then e55_sin_recibir || ' orden(es) sin recibir (borrador, por aprobar, aprobada o anulada) con algo recibido' end,
+                 case when e55_recibida > 0 then e55_recibida || ' orden(es) recibidas con algo pendiente' end,
+                 case when e55_parcial > 0 then e55_parcial || ' orden(es) recibidas en parte sin nada recibido o sin nada pendiente' end,
+                 case when e55_recepcion > 0 then e55_recepcion || ' recepción(es) publicadas de una orden en borrador o por aprobar' end)
+               from compras_datos) end
+  union all
+  select 56,
+    'compras: totales y desglose de impuestos de cada orden emitida',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select t56_borrador + t56_sin_totales + t56_desglose from compras_datos) = 0
+              and (select t56_subtotal is null and t56_impuestos is null and t56_total is null from compras_datos) then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else (select concat_ws(', ',
+                 case when t56_borrador > 0 then t56_borrador || ' borrador(es) con totales o desglose' end,
+                 case when t56_sin_totales > 0 then t56_sin_totales || ' orden(es) emitidas sin totales' end,
+                 'subtotal distinto de la suma de las líneas: ' || t56_subtotal,
+                 case when t56_desglose > 0 then t56_desglose || ' orden(es) con el desglose distinto de compras_orden_desglose' end,
+                 'impuestos distinto de la suma del desglose: ' || t56_impuestos,
+                 'total distinto de subtotal más impuestos: ' || t56_total)
+               from compras_datos) end
+  union all
+  select 57,
+    'compras: aprobación según el umbral copiado y autores sin aprobarse a sí mismos salvo autoaprobación',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select a57_sin_aprobacion + a57_autores + a57_aprobador + a57_autoaprobada from compras_datos) > 0 then 'DIFIERE'
+         when (select a57_autoaprobadas from compras_datos) > 0 then 'AVISO'
+         else 'OK' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         when (select a57_sin_aprobacion + a57_autores + a57_aprobador + a57_autoaprobada from compras_datos) > 0
+           then (select concat_ws(', ',
+                   case when a57_sin_aprobacion > 0 then a57_sin_aprobacion || ' orden(es) sobre el umbral sin aprobación' end,
+                   case when a57_autores > 0 then a57_autores || ' orden(es) emitidas sin autores o sin su creador o su emisor en ellos' end,
+                   case when a57_aprobador > 0 then a57_aprobador || ' aprobada(s) por un aprobador que es autor' end,
+                   case when a57_autoaprobada > 0 then a57_autoaprobada || ' autoaprobada(s) por quien no es autor' end)
+                 from compras_datos)
+         when (select a57_autoaprobadas from compras_datos) > 0
+           then (select a57_autoaprobadas from compras_datos)::text || ' orden(es) autoaprobadas (sin otro aprobador)'
+         else '' end
+  union all
+  select 58,
+    'compras: puente con Existencias aplicado y cada recepción que movió existencias con su entrada',
+    case when not (select con_inventario from hay_compras) then 'OMITIDO'
+         when (select count(*) from compras_58_datos) > 0 then 'DIFIERE'
+         when ((select p58_activos from compras_datos) = 2 or (select p58_mueve from compras_datos) > 0)
+              and (select count(*) from compras_58) > 0 then 'DIFIERE'
+         else 'OK' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         when not (select con_inventario from hay_compras) then 'sin Existencias: la 58 necesita 24-inventario.sql'
+         else concat_ws(', ',
+                (select string_agg(motivo, ', ' order by motivo) from compras_58_datos),
+                case when ((select p58_activos from compras_datos) = 2 or (select p58_mueve from compras_datos) > 0)
+                          and (select count(*) from compras_58) > 0
+                     then (select string_agg(motivo, ', ' order by motivo) from compras_58) || ': aplica con modulos.mjs --activar compras' end) end
+  union all
+  select 59,
+    'compras: bloqueos de la recepción, la orden, sus líneas y los productos en el código',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when (select count(*) from compras_59) = 0 then 'OK'
+         else 'DIFIERE' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         else coalesce((select string_agg(motivo, ', ' order by motivo) from compras_59), '') end
+  union all
+  select 60,
+    'compras: importes en una moneda distinta de la base',
+    case when not (select existe from hay_compras) then 'OMITIDO'
+         when coalesce((select otra_moneda from compras_datos), 0) = 0 then 'OK'
+         else 'AVISO' end,
+    case when not (select existe from hay_compras) then 'Compras no está instalado (29-compras.sql)'
+         when coalesce((select otra_moneda from compras_datos), 0) = 0 then ''
+         else (select otra_moneda from compras_datos)::text || ' importe(s) de Compras en otra moneda: no se emiten ni se reciben con Existencias' end
 ) v
 order by orden;

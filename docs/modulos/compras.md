@@ -437,7 +437,7 @@ compras_orden_huella(p_id uuid) returns text
 language sql stable security invoker
 ```
 
-- `md5` del `updated_at` de la orden y de `string_agg(l.id || ':' || l.updated_at, ',' order by l.id)` de sus líneas. Cambia con cualquier edición de cabecera o de línea, con un alta o un borrado de línea (cambia la lista), con cada emisión, devolución o transición (sellan `updated_at`) y con cada recepción que suma a las líneas. La pantalla la lee con la orden y la manda como `p_version` (1.4.13); la definer la calcula como dueño sobre las mismas filas que ve quien tiene `app_compras`, porque la política de `select` de órdenes y líneas es la misma para todos.
+- `md5` del texto de la fila de la orden y de `string_agg(l::text, ',' order by l.id)` de sus líneas, con `timezone`, `datestyle` e `intervalstyle` fijos en la función. Cambia con cualquier edición de cabecera o de línea, con un alta o un borrado de línea (cambia la lista), con cada emisión, devolución o transición y con cada recepción que suma a las líneas, también dentro de una misma transacción: `updated_at` es `now()`, fijo en toda ella, y por eso no basta (lo mostró el caso 24.36, que corre en una sola transacción). La pantalla la lee con la orden y la manda como `p_version` (1.4.13); la definer la calcula como dueño sobre las mismas filas que ve quien tiene `app_compras`, porque la política de `select` de órdenes y líneas es la misma para todos.
 
 ```text
 compras_ordenes_buscar(p_q text default null, p_estado text default null, p_tercero uuid default null,

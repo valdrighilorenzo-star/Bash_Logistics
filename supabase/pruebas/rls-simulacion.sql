@@ -9,7 +9,7 @@
 -- transacción de la sección 0. Nunca muestra valores de la base: solo
 -- conteos, códigos (SQLSTATE) y nombres de funciones o tablas.
 --
--- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, 09d-bloqueo.sql para la 21, 24-inventario.sql para la 22 y 25-terceros.sql para la 23, con 02d-auditoria-exentas.sql) y las cuentas de prueba de
+-- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, 09d-bloqueo.sql para la 21, 24-inventario.sql para la 22, 25-terceros.sql para la 23, con 02d-auditoria-exentas.sql, y 29-compras.sql para la 24, con 24b-inventario-externa.sql y 29b-compras-inventario.sql para sus casos del puente) y las cuentas de prueba de
 -- node tools/instalar/cuentas-prueba.mjs (instalador.cuentas_prueba con qa,
 -- miembro y admin). Sin una cuenta, sus casos salen OMITIDO.
 --
@@ -85,14 +85,23 @@
 --      simulada y real con repetidos, avisos, topes y tiempo, exportación,
 --      anónimo y privilegios de cada función, freno de la auditoría y
 --      búsqueda
+--  24) compras: lectura, alta y acciones por permiso, columnas cerradas,
+--      totales e impuestos por clase, umbral y aprobación (con membresías
+--      controladas, autoaprobación y versión), devolución, recepciones por
+--      cantidades sin pasar de lo pedido, factor de la orden, cierre y
+--      anulación, rol a demanda, decimales, módulo inactivo, anónimo,
+--      privilegios, tope y freno de la auditoría; con el puente, la entrada
+--      de Existencias, su guarda por la pila, la guarda de desactivación,
+--      la llave de la bodega, la idempotencia y la moneda
 -- Las secciones 8 a 11 salen OMITIDO si falta su archivo de 05 a 09; la 12
 -- y la 13, si falta 21-crm.sql; la 14, si falta 01b-ultimo-administrador.sql;
 -- la 15, si falta 21c-crm-exportar.sql; la 16, si falta 00b-contrato-tabla.sql
 -- (sus casos del CRM, si falta 21d-crm-contrato.sql); la 17, si falta
 -- 09b-numeracion.sql; la 18, si falta 09c-estados.sql; la 19, si falta
 -- 22-catalogo.sql; la 20, si falta 02b-auditoria-freno.sql; la 21, si falta
--- 09d-bloqueo.sql; la 22, si falta 24-inventario.sql, y la 23, si falta
--- 25-terceros.sql.
+-- 09d-bloqueo.sql; la 22, si falta 24-inventario.sql; la 23, si falta
+-- 25-terceros.sql, y la 24, si falta 29-compras.sql (sus casos del puente,
+-- si falta 24b-inventario-externa.sql o 29b-compras-inventario.sql).
 -- ============================================================
 
 begin;
@@ -4711,6 +4720,29 @@ declare
   v_t0 timestamptz;
   v_ms int;
   v_tope text;
+  v_caso text := '23';
+  -- Números de documento libres en la base (los elige la preparación)
+  v_doc_f text;
+  v_nit1 text;
+  v_dv1 int;
+  v_nit1f text;
+  v_dvmal int;
+  v_nit4 text;
+  v_dv4 int;
+  v_cc9 text;
+  v_ce text;
+  v_ce_k int;
+  v_cc_td text;
+  v_nit18 text;
+  v_nit18f text;
+  v_nit20 text;
+  v_pegado text;
+  v_diez text;
+  v_lote int;
+  v_nit27a text;
+  v_nit27b text;
+  v_nit27c text;
+  v_nit27d text;
 begin
   if current_setting('rls.txid', true) is distinct from txid_current()::text then
     raise exception 'rls-simulacion: correr el archivo entero de una vez (BEGIN … ROLLBACK), no una sección suelta';
@@ -4736,6 +4768,12 @@ begin
     perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 23    terceros · no se pudo activar el módulo en la transacción: ' || sqlstate, true);
     return;
   end;
+
+  -- Red de la sección (sin sangría propia): un error que ningún caso captura,
+  -- de preparación o de una relectura, deshace lo escrito por la sección y
+  -- queda como FALLA del caso en curso (v_caso); los casos que siguen no
+  -- corren, pero la simulación sigue con la sección 24
+  begin
   delete from public.user_roles where user_id = v_miembro and role like 'prueba-rls-%';
   insert into public.roles (name, permissions) values
     ('prueba-rls-ter-ver', array['app_terceros']),
@@ -4744,6 +4782,59 @@ begin
     ('prueba-rls-ter-solo-edit', array['edit_terceros']),
     ('prueba-rls-ter-compras', array['app_compras']),
     ('prueba-rls-ter-pub', array['app_terceros', 'edit_terceros', 'prueba_rls_ter_publicar']);
+
+  -- Números de documento de los casos: la simulación corre también contra
+  -- bases con terceros reales, así que ninguno es fijo. Cada uno parte de un
+  -- número base y avanza hasta uno que ninguna fila tenga, con cualquier
+  -- tipo, y que la simulación no haya tomado antes (rls.docs)
+  create or replace function pg_temp.prueba_rls_doc_libre(p_base bigint) returns text language plpgsql as $f$
+  declare
+    v bigint := p_base;
+  begin
+    while exists (select 1 from public.terceros t where t.numero_documento = v::text)
+          or v::text = any (string_to_array(current_setting('rls.docs', true), ',')) loop
+      v := v + 1;
+    end loop;
+    perform set_config('rls.docs', concat_ws(',', nullif(current_setting('rls.docs', true), ''), v::text), true);
+    return v::text;
+  end;
+  $f$;
+  v_doc_f := pg_temp.prueba_rls_doc_libre(1020304);
+  v_nit1 := pg_temp.prueba_rls_doc_libre(900123456);
+  v_dv1 := public.terceros_dv(v_nit1);
+  v_dvmal := (v_dv1 + 1) % 10;
+  v_nit1f := regexp_replace(v_nit1, '^(\d{3})(\d{3})(\d{3})$', '\1.\2.\3') || '-' || v_dv1;
+  v_nit4 := pg_temp.prueba_rls_doc_libre(800197268);
+  v_dv4 := public.terceros_dv(v_nit4);
+  v_cc9 := pg_temp.prueba_rls_doc_libre(1020399);
+  v_cc_td := pg_temp.prueba_rls_doc_libre(1020314);
+  v_nit18 := pg_temp.prueba_rls_doc_libre(900000002);
+  v_nit18f := regexp_replace(v_nit18, '^(\d{3})(\d{3})(\d{3})$', '\1.\2.\3') || '-' || public.terceros_dv(v_nit18);
+  v_nit20 := pg_temp.prueba_rls_doc_libre(800000001);
+  v_diez := pg_temp.prueba_rls_doc_libre(1020304050);
+  v_nit27a := pg_temp.prueba_rls_doc_libre(800000003);
+  v_nit27b := pg_temp.prueba_rls_doc_libre(800000004);
+  v_nit27c := pg_temp.prueba_rls_doc_libre(10203040);
+  v_nit27d := pg_temp.prueba_rls_doc_libre(10203041);
+  -- NIT de diez cifras con el DV pegado (23.21): nueve cifras más su DV, libre
+  v_k := 900200000;
+  loop
+    v_pegado := v_k::text || public.terceros_dv(v_k::text);
+    exit when pg_temp.prueba_rls_doc_libre(v_pegado::bigint) = v_pegado;
+    v_k := v_k + 1;
+  end loop;
+  -- CE con letras (23.8): AB y cinco cifras
+  v_ce_k := 12345;
+  while exists (select 1 from public.terceros t where t.numero_documento = 'AB' || v_ce_k) loop
+    v_ce_k := v_ce_k + 1;
+  end loop;
+  v_ce := 'AB' || v_ce_k;
+  -- Lote de 500 CC consecutivas (23.23): un tramo sin ninguna en la base
+  v_lote := 2000000;
+  while exists (select 1 from public.terceros t
+                 where t.numero_documento ~ '^[0-9]{1,9}$' and t.numero_documento::bigint between v_lote + 1 and v_lote + 500) loop
+    v_lote := v_lote + 500;
+  end loop;
 
   -- Permisos que la cuenta miembro ya tiene por un rol de la instalación: los
   -- casos que los niegan salen OMITIDO
@@ -4754,7 +4845,7 @@ begin
   perform set_config('request.jwt.claims', '', true);
 
   insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres, apellidos, telefono)
-  values (v_f, 'natural', 'cc', '1020304', 'Prueba RLS', 'Fijo', '3000000');
+  values (v_f, 'natural', 'cc', v_doc_f, 'Prueba RLS', 'Fijo', '3000000');
   insert into public.terceros_roles (tercero_id, rol, condicion_pago_dias) values (v_f, 'proveedor', 30);
   insert into public.terceros_contactos (id, tercero_id, nombre) values (v_c, v_f, 'Prueba RLS contacto');
 
@@ -4811,8 +4902,10 @@ begin
         v := case when p_sql ~* '^[[:space:]]*insert' then 'entró' else n || ' filas' end;
       end if;
     exception when others then
+      -- Solo la pista propia (un identificador): otra de la base, como la de
+      -- Supabase en un 42501 por falta de grant, se descarta
       get stacked diagnostics w = pg_exception_hint, c = constraint_name;
-      v := rtrim(sqlstate || ' ' || coalesce(nullif(w, ''), c, ''));
+      v := rtrim(sqlstate || ' ' || coalesce(substring(w from '^[a-z][a-z0-9_]*$'), c, ''));
     end;
     reset role;
     perform set_config('request.jwt.claims', '', true);
@@ -4822,38 +4915,57 @@ begin
 
   -- 23.3 Con edit_terceros: jurídica con el NIT escrito con puntos y DV, y
   -- con autoría falsa
+  v_caso := '23.3';
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social, created_by, created_at)
-          values (%L, ''juridica'', ''nit'', ''900.123.456-8'', ''Prueba RLS uno'', %L, ''2000-01-01'')', v_t1, v_otro));
+          values (%L, ''juridica'', ''nit'', %L, ''Prueba RLS uno'', %L, ''2000-01-01'')', v_t1, v_nit1f, v_otro));
   v := v || coalesce((select ' ' || t.numero_documento || ' DV ' || t.digito_verificacion
                              || case when t.created_by = v_miembro then ' autor el miembro' else ' otro autor' end || ' ' || t.creado_via
                         from public.terceros t where t.id = v_t1), ' sin fila');
-  r := r || E'\n' || case when v = 'entró 900123456 DV 8 autor el miembro manual' then 'OK      ' else 'FALLA   ' end || '23.3  con edit_terceros: jurídica NIT «900.123.456-8» con autoría falsa → entró 900123456 DV 8 autor el miembro manual · ' || v;
+  r := r || E'\n' || case when v = 'entró ' || v_nit1 || ' DV ' || v_dv1 || ' autor el miembro manual' then 'OK      ' else 'FALLA   ' end || '23.3  con edit_terceros: jurídica NIT «' || v_nit1f || '» con autoría falsa → entró ' || v_nit1 || ' DV ' || v_dv1 || ' autor el miembro manual · ' || v;
+  -- v_t1 lo usan casi todos los casos que siguen, también como postgres: si
+  -- el alta de la miembro no entró, se crea aquí con los mismos datos (23.3
+  -- ya quedó en FALLA) y, si tampoco entra, se anota en la misma línea
+  if not exists (select 1 from public.terceros t where t.id = v_t1) then
+    begin
+      insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social)
+      values (v_t1, 'juridica', 'nit', v_nit1f, 'Prueba RLS uno');
+      r := r || ' · v_t1 creado como postgres para los casos que siguen';
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint, v_x = constraint_name;
+      r := r || ' · v_t1 tampoco entra como postgres: ' || rtrim(sqlstate || ' ' || coalesce(nullif(w, ''), v_x, ''));
+    end;
+  end if;
 
   -- 23.4 NIT sin DV (lo calcula), con un DV que no cuadra tras el guion y con
   -- un DV aparte que no cuadra. La relectura va en su propia sentencia: una
   -- subconsulta de la misma expresión que llama a prueba_rls_ter_como usa la
   -- instantánea de antes de la llamada y no ve lo que esta escribió
+  v_caso := '23.4';
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social)
-          values (%L, ''juridica'', ''nit'', ''800197268'', ''Prueba RLS cuatro'')', v_t4));
+          values (%L, ''juridica'', ''nit'', %L, ''Prueba RLS cuatro'')', v_t4, v_nit4));
   v := v || coalesce((select ' DV ' || t.digito_verificacion from public.terceros t where t.id = v_t4), ' sin fila')
-       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social)
-          values (''juridica'', ''nit'', ''900123456-7'', ''Prueba RLS dv'')')
-       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
+          values (''juridica'', ''nit'', %L, ''Prueba RLS dv'')', v_nit1 || '-' || v_dvmal))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.terceros (naturaleza, tipo_documento, numero_documento, digito_verificacion, razon_social)
-          values (''juridica'', ''nit'', ''900123456'', 7, ''Prueba RLS dv'')');
-  r := r || E'\n' || case when v = 'entró DV 4 / 23514 terceros_dv / 23514 terceros_dv_check' then 'OK      ' else 'FALLA   ' end || '23.4  NIT 800197268 sin DV; «900123456-7»; 900123456 con DV 7 aparte → entró DV 4 / 23514 terceros_dv / 23514 terceros_dv_check · ' || v;
+          values (''juridica'', ''nit'', %L, %s, ''Prueba RLS dv'')', v_nit1, v_dvmal));
+  r := r || E'\n' || case when v = 'entró DV ' || v_dv4 || ' / 23514 terceros_dv / 23514 terceros_dv_check' then 'OK      ' else 'FALLA   ' end || '23.4  NIT ' || v_nit4 || ' sin DV; «' || v_nit1 || '-' || v_dvmal || '»; ' || v_nit1 || ' con DV ' || v_dvmal || ' aparte → entró DV ' || v_dv4 || ' / 23514 terceros_dv / 23514 terceros_dv_check · ' || v;
 
-  -- 23.5 terceros_dv en sus casos de borde
-  v := coalesce(public.terceros_dv('900000002')::text, 'nulo') || ' / ' || coalesce(public.terceros_dv('900000009')::text, 'nulo')
+  -- 23.5 terceros_dv con dos ejemplos conocidos y sus casos de borde (solo
+  -- el cálculo: no inserta)
+  v_caso := '23.5';
+  v := public.terceros_dv('900123456') || ' / ' || public.terceros_dv('800197268') || ' / '
+       || coalesce(public.terceros_dv('900000002')::text, 'nulo') || ' / ' || coalesce(public.terceros_dv('900000009')::text, 'nulo')
        || ' / ' || coalesce(public.terceros_dv('12A')::text, 'nulo') || ' / ' || coalesce(public.terceros_dv(repeat('1', 16))::text, 'nulo');
-  r := r || E'\n' || case when v = '1 / 0 / nulo / nulo' then 'OK      ' else 'FALLA   ' end || '23.5  terceros_dv de 900000002, 900000009, 12A y 16 cifras → 1 / 0 / nulo / nulo · ' || v;
+  r := r || E'\n' || case when v = '8 / 4 / 1 / 0 / nulo / nulo' then 'OK      ' else 'FALLA   ' end || '23.5  terceros_dv de 900123456, 800197268, 900000002, 900000009, 12A y 16 cifras → 8 / 4 / 1 / 0 / nulo / nulo · ' || v;
 
   -- 23.6 Seis altas que rechaza un check (se compara el SQLSTATE; el detalle
   -- trae la restricción)
+  v_caso := '23.6';
   v := '';
   w := '';
   foreach v_x in array array[
@@ -4870,36 +4982,41 @@ begin
   r := r || E'\n' || case when v = ' 23514 23514 23514 23514 23514 23514' then 'OK      ' else 'FALLA   ' end || '23.6  CC con DV, CC 0123, jurídica con CC, natural sin nombres, jurídica con nombres y NIT con letras → 23514 ×6 ·' || w;
 
   -- 23.7 Documento único también entre archivados; el mismo número con otro tipo entra
-  v := pg_temp.prueba_rls_ter_como(v_jm,
-         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', ''900123456'', ''Prueba RLS otra'')')
+  v_caso := '23.7';
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', %L, ''Prueba RLS otra'')', v_nit1))
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros set archivado_en = now() where id = %L', v_t1))
-       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
-         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', ''900123456'', ''Prueba RLS otra'')')
-       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
-         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', ''900123456'', ''Prueba RLS cc'')');
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, razon_social) values (''juridica'', ''nit'', %L, ''Prueba RLS otra'')', v_nit1))
+       || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
+         'insert into public.terceros (naturaleza, tipo_documento, numero_documento, nombres) values (''natural'', ''cc'', %L, ''Prueba RLS cc'')', v_nit1));
   update public.terceros set archivado_en = null where id = v_t1;
-  r := r || E'\n' || case when v = '23505 terceros_documento_unico / 1 filas / 23505 terceros_documento_unico / entró' then 'OK      ' else 'FALLA   ' end || '23.7  otro (nit, 900123456); archivar el primero y volver a crearlo; CC 900123456 → 23505 / 23505 / entró · ' || v;
+  r := r || E'\n' || case when v = '23505 terceros_documento_unico / 1 filas / 23505 terceros_documento_unico / entró' then 'OK      ' else 'FALLA   ' end || '23.7  otro (nit, ' || v_nit1 || '); archivar el primero y volver a crearlo; CC ' || v_nit1 || ' → 23505 / 23505 / entró · ' || v;
 
   -- 23.8 Normalización: CE con espacios y puntos, correo en mayúsculas, país
   -- nulo y nombres con espacios de más
+  v_caso := '23.8';
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres, email, pais)
-          values (%L, ''natural'', ''ce'', '' ab 12.345 '', ''  Ana   María '', %L, null)', v_t8, v_correo));
+          values (%L, ''natural'', ''ce'', %L, ''  Ana   María '', %L, null)', v_t8,
+         format(' ab %s.%s ', left(v_ce_k::text, 2), substr(v_ce_k::text, 3)), v_correo));
   v := v || coalesce((select ' ' || t.numero_documento
                            || case when t.email = lower(v_correo) then ' correo en minúsculas' else ' correo sin normalizar' end
                            || case when t.pais = (select i.pais from public.instalacion i where i.id = 1) then ' país de la instalación' else ' otro país' end
                            || ' «' || t.nombre || '»'
                       from public.terceros t where t.id = v_t8), ' sin fila');
-  r := r || E'\n' || case when v = 'entró AB12345 correo en minúsculas país de la instalación «Ana María»' then 'OK      ' else 'FALLA   ' end || '23.8  CE « ab 12.345 », correo en mayúsculas, país nulo y «  Ana   María » → AB12345 / minúsculas / el de instalacion / «Ana María» · ' || v;
+  r := r || E'\n' || case when v = 'entró ' || v_ce || ' correo en minúsculas país de la instalación «Ana María»' then 'OK      ' else 'FALLA   ' end || '23.8  CE « ab ' || left(v_ce_k::text, 2) || '.' || substr(v_ce_k::text, 3) || ' », correo en mayúsculas, país nulo y «  Ana   María » → ' || v_ce || ' / minúsculas / el de instalacion / «Ana María» · ' || v;
 
   -- 23.9 Alta con el id del cliente y el mismo insert otra vez: la llave
   -- primaria es la que se comprueba primero
+  v_caso := '23.9';
   w := format('insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres)
-               values (%L, ''natural'', ''cc'', ''1020399'', ''Prueba RLS nueve'')', v_t9);
+               values (%L, ''natural'', ''cc'', %L, ''Prueba RLS nueve'')', v_t9, v_cc9);
   v := pg_temp.prueba_rls_ter_como(v_jm, w) || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, w);
   r := r || E'\n' || case when v = 'entró / 23505 terceros_pkey' then 'OK      ' else 'FALLA   ' end || '23.9  alta con id del cliente y el mismo insert repetido → entró / 23505 terceros_pkey · ' || v;
 
   -- 23.10 Roles con edit_terceros
+  v_caso := '23.10';
   v := '';
   w := '';
   foreach v_x in array array[
@@ -4916,9 +5033,12 @@ begin
 
   -- 23.11 Rol a demanda: solo el dueño; crea con creado_via regla y deja
   -- historial; sobre un rol que ya está no cambia nada
+  v_caso := '23.11';
   v := pg_temp.prueba_rls_ter_como(v_jm, format('select public.terceros_rol_asegurar(%L, ''cliente'')', v_t4));
-  perform public.terceros_rol_asegurar(v_t4, 'cliente');
-  perform public.terceros_rol_asegurar(v_t1, 'proveedor');
+  -- Como postgres, cada llamada en su subbloque: un error queda en la línea
+  -- del caso (sin tercero, la llave lo rechaza) y no corta la sección
+  v := v || ' / ' || pg_temp.prueba_rls_ter_como(null, format('select ''hecho'' from public.terceros_rol_asegurar(%L, ''cliente'')', v_t4))
+       || ' ' || pg_temp.prueba_rls_ter_como(null, format('select ''hecho'' from public.terceros_rol_asegurar(%L, ''proveedor'')', v_t1));
   v := v || ' / ' || coalesce((select r2.creado_via from public.terceros_roles r2 where r2.tercero_id = v_t4 and r2.rol = 'cliente'), 'sin rol')
        || case when exists (select 1 from public.terceros_cambios c
                              where c.tercero_id = v_t4 and c.entidad = 'rol' and c.entidad_id = 'cliente' and c.operacion = 'insert')
@@ -4926,10 +5046,11 @@ begin
        || ' / ' || case when (select count(*) from public.terceros_roles r2 where r2.tercero_id = v_t1) = 1
                          and exists (select 1 from public.terceros_roles r2 where r2.tercero_id = v_t1 and r2.rol = 'proveedor' and r2.creado_via = 'manual')
                         then 'sin cambio' else 'cambió' end;
-  r := r || E'\n' || case when v = '42501 / regla con historial / sin cambio' then 'OK      ' else 'FALLA   ' end || '23.11 terceros_rol_asegurar como miembro; como postgres sin rol y con rol → 42501 / regla con historial / sin cambio · ' || v;
+  r := r || E'\n' || case when v = '42501 / hecho hecho / regla con historial / sin cambio' then 'OK      ' else 'FALLA   ' end || '23.11 terceros_rol_asegurar como miembro; como postgres sin rol y con rol → 42501 / hecho ×2 / regla con historial / sin cambio · ' || v;
 
   -- 23.12 Contactos: con edit_terceros crea, cambia y borra; con solo
   -- app_terceros no crea ni borra
+  v_caso := '23.12';
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.terceros_contactos (id, tercero_id, nombre) values (%L, %L, ''Prueba RLS contacto dos'')', v_c2, v_t1))
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros_contactos set cargo = ''Prueba'' where id = %L', v_c2))
@@ -4947,6 +5068,7 @@ begin
 
   -- 23.13 Historial: solo lo que cambia, sin autoría del contrato; la API no
   -- lo escribe; un contacto borrado deja una sola fila delete sin datos
+  v_caso := '23.13';
   w := pg_temp.prueba_rls_ter_como(v_jm, format('update public.terceros set telefono = ''3222222'' where id = %L', v_t1));
   v := coalesce((select case when c.campos = array['telefono'] and not (c.antes ? 'updated_by') and not (c.despues ? 'updated_by')
                               then 'campos {telefono} sin updated_by' else 'campos ' || c.campos::text end
@@ -4968,8 +5090,9 @@ begin
   -- 23.14 Borrado: el miembro no borra; el administrador borra uno sin
   -- referencias (supresión del historial y fila en la auditoría) y no uno
   -- referido por un documento
+  v_caso := '23.14';
   insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres, telefono)
-  values (v_td, 'natural', 'cc', '1020314', 'Prueba RLS borrar', '3000001');
+  values (v_td, 'natural', 'cc', v_cc_td, 'Prueba RLS borrar', '3000001');
   insert into public.terceros_roles (tercero_id, rol) values (v_td, 'cliente');
   insert into public.terceros_contactos (tercero_id, nombre) values (v_td, 'Prueba RLS contacto borrar');
   update public.terceros set telefono = '3000002' where id = v_td;
@@ -4987,11 +5110,12 @@ begin
   -- 23.15 Copias: en el alta ignora las del cliente; un tercero archivado no
   -- entra; renombrar no cambia la copia; tercero_nombre nulo la refresca; en
   -- la opcional, sin tercero las copias son nulas
+  v_caso := '23.15';
   w := pg_temp.prueba_rls_ter_como(v_jm, format(
          'insert into public.prueba_rls_ter_docs (id, tercero_id, tercero_nombre, tercero_numero_documento, tercero_dv)
           values (%L, %L, ''Falso'', ''1'', 1)', v_da, v_t4));
-  v := case when w = 'entró' and (select d.tercero_nombre = 'Prueba RLS cuatro' and d.tercero_numero_documento = '800197268'
-                                         and d.tercero_dv = 4
+  v := case when w = 'entró' and (select d.tercero_nombre = 'Prueba RLS cuatro' and d.tercero_numero_documento = v_nit4
+                                         and d.tercero_dv = v_dv4
                                     from public.prueba_rls_ter_docs d where d.id = v_da)
             then 'copias reales' else w end;
   update public.terceros set archivado_en = now() where id = v_t9;
@@ -5013,12 +5137,13 @@ begin
   w := pg_temp.prueba_rls_ter_como(v_jm, format('insert into public.prueba_rls_ter_opc (tercero_id) values (%L)', v_t4));
   v := v || ' / ' || case when w = 'entró' and exists (select 1 from public.prueba_rls_ter_opc d
                                                        where d.tercero_id = v_t4 and d.tercero_nombre = 'Prueba RLS cuatro renombrado'
-                                                         and d.tercero_numero_documento = '800197268')
+                                                         and d.tercero_numero_documento = v_nit4)
                           then 'copias reales' else w end;
   r := r || E'\n' || case when v = 'copias reales / 23514 terceros_archivado / la copia no cambia / copia refrescada / entró con las copias nulas / copias reales' then 'OK      ' else 'FALLA   ' end || '23.15 copias falsas en el alta; tercero archivado; renombrar; tercero_nombre nulo; opcional sin tercero y con tercero → reales / 23514 terceros_archivado / no cambia / refrescada / nulas / reales · ' || v;
 
   -- 23.16 Con solo app_compras (fila compras activa en la transacción, como
   -- 19.15 con inventario): lee terceros, contactos y roles, no el historial
+  v_caso := '23.16';
   if v_real_ver then
     r := r || E'\nOMITIDO 23.16 lector desde compras · la cuenta miembro ya ve Terceros por un rol de la instalación';
   else
@@ -5044,6 +5169,7 @@ begin
   end if;
 
   -- 23.17 Módulo inactivo: con los tres permisos no lee ni inserta
+  v_caso := '23.17';
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-exp');
   begin
     update public.modulos_instalacion set activo = false where slug = 'terceros';
@@ -5062,16 +5188,17 @@ begin
 
   -- 23.18 Importación simulada: un NIT nuevo sin DV, uno existente con otro
   -- teléfono y una CC con letras; nada queda escrito
+  v_caso := '23.18';
   w := jsonb_build_array(
-         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '900000002',
+         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', v_nit18,
                             'razon_social', 'Prueba RLS importada', 'email', v_correo,
                             'roles', jsonb_build_object('proveedor', '{}'::jsonb)),
-         jsonb_build_object('fila', 2, 'tipo_documento', 'nit', 'numero_documento', '900123456', 'telefono', '3111111'),
+         jsonb_build_object('fila', 2, 'tipo_documento', 'nit', 'numero_documento', v_nit1, 'telefono', '3111111'),
          jsonb_build_object('fila', 3, 'naturaleza', 'natural', 'tipo_documento', 'cc', 'numero_documento', '12AB3', 'nombres', 'Prueba RLS'))::text;
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'select (x ->> ''crear'') || '' crear / '' || (x ->> ''actualizar'') || '' actualizar / '' || (x ->> ''error'') || '' error''
             from public.terceros_importar(%L::jsonb, true) x', w));
-  v := v || case when not exists (select 1 from public.terceros t where t.numero_documento = '900000002')
+  v := v || case when not exists (select 1 from public.terceros t where t.numero_documento = v_nit18)
                       and (select t.telefono from public.terceros t where t.id = v_t1) = '3222222'
                  then ' y nada escrito' else ' y escribió' end;
   r := r || E'\n' || case when v = '1 crear / 1 actualizar / 1 error y nada escrito' then 'OK      ' else 'FALLA   ' end || '23.18 importar simulado: NIT nuevo, existente con otro teléfono, CC con letras → 1 crear / 1 actualizar / 1 error y nada escrito · ' || v;
@@ -5079,35 +5206,37 @@ begin
   -- 23.19 La misma importación sin simular; luego las válidas con el número
   -- escrito con puntos y guion y el correo en mayúsculas: sin cambio y sin
   -- historial nuevo
+  v_caso := '23.19';
   select count(*) into v_k from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.importar';
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'select (x ->> ''crear'') || '' crear / '' || (x ->> ''actualizar'') || '' actualizar / '' || (x ->> ''error'') || '' error''
             from public.terceros_importar(%L::jsonb, false) x', w));
   v := v || case when exists (select 1 from public.terceros t
                                join public.terceros_roles r2 on r2.tercero_id = t.id and r2.rol = 'proveedor' and r2.creado_via = 'importacion'
-                              where t.tipo_documento = 'nit' and t.numero_documento = '900000002' and t.creado_via = 'importacion')
+                              where t.tipo_documento = 'nit' and t.numero_documento = v_nit18 and t.creado_via = 'importacion')
                  then ' importacion en tercero y rol' else ' sin creado_via importacion' end
        || ' ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'terceros.importar') - v_k) || ' en auditoría';
   select count(*) into v_n from public.terceros_cambios c
-   where c.tercero_id in (v_t1, (select t.id from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = '900000002'));
+   where c.tercero_id in (v_t1, (select t.id from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = v_nit18));
   w := jsonb_build_array(
-         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '900.000.002-1',
+         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', v_nit18f,
                             'razon_social', 'Prueba RLS importada', 'email', v_correo,
                             'roles', jsonb_build_object('proveedor', '{}'::jsonb)),
-         jsonb_build_object('fila', 2, 'tipo_documento', 'NIT', 'numero_documento', '900.123.456-8', 'telefono', ' 3111111 '))::text;
+         jsonb_build_object('fila', 2, 'tipo_documento', 'NIT', 'numero_documento', v_nit1f, 'telefono', ' 3111111 '))::text;
   v := v || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
          'select ''sin_cambio '' || (x ->> ''sin_cambio'') from public.terceros_importar(%L::jsonb, false) x', w));
   select count(*) into v_m from public.terceros_cambios c
-   where c.tercero_id in (v_t1, (select t.id from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = '900000002'));
+   where c.tercero_id in (v_t1, (select t.id from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = v_nit18));
   v := v || case when v_m = v_n then ' sin historial nuevo' else ' con ' || (v_m - v_n) || ' filas de historial nuevas' end;
   r := r || E'\n' || case when v = '1 crear / 1 actualizar / 1 error importacion en tercero y rol 1 en auditoría / sin_cambio 2 sin historial nuevo' then 'OK      ' else 'FALLA   ' end || '23.19 importar sin simular y reimportar normalizado → creado_via importacion en tercero y rol, una fila terceros.importar / sin_cambio 2 sin historial nuevo · ' || v;
 
   -- 23.20 Repetidos en el lote (el mismo NIT escrito de dos formas) y una
   -- fila sin número: las tres con error y nada escrito
+  v_caso := '23.20';
   select count(*) into v_n from public.terceros;
   w := jsonb_build_array(
-         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '800.000.001', 'razon_social', 'Prueba RLS a'),
-         jsonb_build_object('fila', 2, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '800000001', 'razon_social', 'Prueba RLS b'),
+         jsonb_build_object('fila', 1, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', regexp_replace(v_nit20, '^(\d{3})(\d{3})(\d{3})$', '\1.\2.\3'), 'razon_social', 'Prueba RLS a'),
+         jsonb_build_object('fila', 2, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', v_nit20, 'razon_social', 'Prueba RLS b'),
          jsonb_build_object('fila', 3, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'razon_social', 'Prueba RLS c'))::text;
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'select (x ->> ''crear'') || '' crear / '' || (x ->> ''error'') || '' error'' from public.terceros_importar(%L::jsonb, false) x', w));
@@ -5117,20 +5246,22 @@ begin
   -- 23.21 Avisos: CC con el número de un NIT que existe; NIT de diez cifras
   -- con el DV pegado (se escribe tal cual); NIT de diez cifras que empieza
   -- por 1 (sin aviso)
+  v_caso := '23.21';
   w := jsonb_build_array(
-         jsonb_build_object('fila', 1, 'naturaleza', 'natural', 'tipo_documento', 'cc', 'numero_documento', '800197268', 'nombres', 'Prueba RLS'),
-         jsonb_build_object('fila', 2, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '9001234568', 'razon_social', 'Prueba RLS pegado'),
-         jsonb_build_object('fila', 3, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', '1020304050', 'razon_social', 'Prueba RLS diez'))::text;
+         jsonb_build_object('fila', 1, 'naturaleza', 'natural', 'tipo_documento', 'cc', 'numero_documento', v_nit4, 'nombres', 'Prueba RLS'),
+         jsonb_build_object('fila', 2, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', v_pegado, 'razon_social', 'Prueba RLS pegado'),
+         jsonb_build_object('fila', 3, 'naturaleza', 'juridica', 'tipo_documento', 'nit', 'numero_documento', v_diez, 'razon_social', 'Prueba RLS diez'))::text;
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'select string_agg((f ->> ''accion'') || coalesce('' '' || (select string_agg(a ->> ''pista'', '','') from jsonb_array_elements(f -> ''avisos'') a), ''''),
                             '' / '' order by (f ->> ''fila'')::int)
             from public.terceros_importar(%L::jsonb, false) x, jsonb_array_elements(x -> ''filas'') f', w));
-  v := v || case when exists (select 1 from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = '9001234568'
-                                and t.digito_verificacion = public.terceros_dv('9001234568'))
+  v := v || case when exists (select 1 from public.terceros t where t.tipo_documento = 'nit' and t.numero_documento = v_pegado
+                                and t.digito_verificacion = public.terceros_dv(v_pegado))
                  then ' / escrito tal cual' else ' / separado o ausente' end;
-  r := r || E'\n' || case when v = 'crear terceros_mismo_numero / crear terceros_dv_pegado / crear / escrito tal cual' then 'OK      ' else 'FALLA   ' end || '23.21 CC con número de un NIT; NIT 9001234568; NIT 1020304050 → crear con aviso terceros_mismo_numero / crear con aviso terceros_dv_pegado y sin separar / crear · ' || v;
+  r := r || E'\n' || case when v = 'crear terceros_mismo_numero / crear terceros_dv_pegado / crear / escrito tal cual' then 'OK      ' else 'FALLA   ' end || '23.21 CC con número de un NIT (' || v_nit4 || '); NIT ' || v_pegado || '; NIT ' || v_diez || ' →crear con aviso terceros_mismo_numero / crear con aviso terceros_dv_pegado y sin separar / crear · ' || v;
 
   -- 23.22 Importar sin edit_terceros y un lote de 501 filas
+  v_caso := '23.22';
   if v_real_edit then
     r := r || E'\nOMITIDO 23.22 importar sin edit_terceros · la cuenta miembro ya lo tiene por un rol de la instalación';
   else
@@ -5144,24 +5275,26 @@ begin
 
   -- 23.23 Lote de 500 filas nuevas con rol, simulado como el miembro: tiene
   -- que caber holgado en el statement_timeout del rol authenticated
+  v_caso := '23.23';
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
   select coalesce((select substr(o, char_length('statement_timeout=') + 1)
                      from pg_catalog.pg_roles x, unnest(x.rolconfig) o
                     where x.rolname = 'authenticated' and o like 'statement_timeout=%'), 'sin tope')
     into v_tope;
   v_t0 := clock_timestamp();
-  v := pg_temp.prueba_rls_ter_como(v_jm,
+  v := pg_temp.prueba_rls_ter_como(v_jm, format(
          'select ''terminó '' || (x ->> ''crear'')
             from public.terceros_importar((select jsonb_agg(jsonb_build_object(
-                   ''fila'', g, ''naturaleza'', ''natural'', ''tipo_documento'', ''cc'', ''numero_documento'', (2000000 + g)::text,
+                   ''fila'', g, ''naturaleza'', ''natural'', ''tipo_documento'', ''cc'', ''numero_documento'', (%s + g)::text,
                    ''nombres'', ''Prueba RLS lote '' || g, ''telefono'', ''3000000'',
                    ''roles'', jsonb_build_object(''cliente'', jsonb_build_object(''condicion_pago_dias'', 30))))
-                 from generate_series(1, 500) g), true) x');
+                 from generate_series(1, 500) g), true) x', v_lote));
   v_ms := (extract(epoch from clock_timestamp() - v_t0) * 1000)::int;
   r := r || E'\n' || case when v = 'terminó 500' and v_ms < 6000 then 'OK      ' else 'FALLA   ' end || '23.23 lote de 500 filas simulado en menos de 6 s → terminó 500 · ' || v || ' en ' || v_ms || ' ms (statement_timeout de authenticated: ' || v_tope || ')';
 
   -- 23.24 Exportar: sin exportar_terceros se niega y no deja fila; con él,
   -- {total, filas} con los roles y una fila terceros.exportar
+  v_caso := '23.24';
   if v_real_exp then
     r := r || E'\nOMITIDO 23.24 exportar sin exportar_terceros · la cuenta miembro ya lo tiene por un rol de la instalación';
   else
@@ -5182,6 +5315,7 @@ begin
 
   -- 23.25 Anónimo: sin lectura ni EXECUTE; y los privilegios efectivos de
   -- cada función terceros_% según el diseño (4.1)
+  v_caso := '23.25';
   v_n := 0;
   perform set_config('request.jwt.claims', '', true);
   set local role anon;
@@ -5229,6 +5363,7 @@ begin
   r := r || E'\n' || case when v = '0 sin 42501 / privilegios como el diseño' then 'OK      ' else 'FALLA   ' end || '23.25 anon lee las cuatro tablas y ejecuta las funciones; privilegios efectivos de cada función terceros_% → 0 sin 42501 / como el diseño · ' || v;
 
   -- 23.26 Con solo edit_terceros (sin lectura): no crea tercero, contacto ni rol
+  v_caso := '23.26';
   if v_real_ver then
     r := r || E'\nOMITIDO 23.26 edit_terceros sin lectura · la cuenta miembro ya ve Terceros por un rol de la instalación';
   else
@@ -5250,10 +5385,11 @@ begin
 
   -- 23.30 Búsqueda: el NIT como lo muestra formatearDocumento; un término de
   -- solo separadores o de espacios es como sin término
+  v_caso := '23.30';
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-ver');
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
-         'select case when exists (select 1 from public.terceros_buscar(''900.123.456-8'') b where (b.fila).id = %L)
-                      then ''encuentra'' else ''no encuentra'' end', v_t1))
+         'select case when exists (select 1 from public.terceros_buscar(%L) b where (b.fila).id = %L)
+                      then ''encuentra'' else ''no encuentra'' end', v_nit1f, v_t1))
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm,
          'select case when (select b.total from public.terceros_buscar(''.-'') b limit 1)
                            is not distinct from (select b.total from public.terceros_buscar() b limit 1) then ''igual'' else ''distinto'' end')
@@ -5261,29 +5397,31 @@ begin
          'select case when (select b.total from public.terceros_buscar(''  '') b limit 1)
                            is not distinct from (select b.total from public.terceros_buscar() b limit 1) then ''igual'' else ''distinto'' end');
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
-  r := r || E'\n' || case when v = 'encuentra / igual / igual' then 'OK      ' else 'FALLA   ' end || '23.30 terceros_buscar con «900.123.456-8», «.-» y «  » → encuentra el NIT 900123456 / igual que sin término ×2 · ' || v;
+  r := r || E'\n' || case when v = 'encuentra / igual / igual' then 'OK      ' else 'FALLA   ' end || '23.30 terceros_buscar con «' || v_nit1f || '», «.-» y «  » → encuentra el NIT ' || v_nit1 || ' / igual que sin término ×2 · ' || v;
 
   -- 23.27 Corregir el documento de un tercero referido: el DV leído no
   -- estorba, la copia del documento conserva el anterior y el historial
   -- lleva lo cambiado
+  v_caso := '23.27';
   insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, razon_social)
-  values (v_ta, 'juridica', 'nit', '800000003', 'Prueba RLS veintisiete a');
+  values (v_ta, 'juridica', 'nit', v_nit27a, 'Prueba RLS veintisiete a');
   insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres)
-  values (v_tb, 'natural', 'nit', '10203040', 'Prueba RLS veintisiete b');
+  values (v_tb, 'natural', 'nit', v_nit27c, 'Prueba RLS veintisiete b');
   insert into public.prueba_rls_ter_docs (tercero_id) values (v_ta), (v_tb);
   v := pg_temp.prueba_rls_ter_como(v_jm, format(
-         'update public.terceros set numero_documento = ''800000004'', digito_verificacion = %s where id = %L',
-         (select t.digito_verificacion from public.terceros t where t.id = v_ta), v_ta));
-  v := v || case when (select t.digito_verificacion from public.terceros t where t.id = v_ta) = public.terceros_dv('800000004')
+         'update public.terceros set numero_documento = %L, digito_verificacion = %s where id = %L',
+         v_nit27b, (select t.digito_verificacion from public.terceros t where t.id = v_ta), v_ta));
+  v := v || case when (select t.digito_verificacion from public.terceros t where t.id = v_ta) = public.terceros_dv(v_nit27b)
                  then ' DV recalculado' else ' DV viejo' end
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
-         'update public.terceros set tipo_documento = ''cc'', digito_verificacion = 3 where id = %L', v_tb));
+         'update public.terceros set tipo_documento = ''cc'', digito_verificacion = %s where id = %L', public.terceros_dv(v_nit27c), v_tb));
   v := v || case when (select t.digito_verificacion from public.terceros t where t.id = v_tb) is null then ' DV nulo' else ' con DV' end
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format(
-         'update public.terceros set tipo_documento = ''nit'', numero_documento = ''10203041'' where id = %L', v_tb));
+         'update public.terceros set tipo_documento = ''nit'', numero_documento = %L where id = %L', v_nit27d, v_tb));
   v := v || case when (select count(*) from public.prueba_rls_ter_docs d
-                        where (d.tercero_id = v_ta and d.tercero_numero_documento = '800000003' and d.tercero_tipo_documento = 'nit')
-                           or (d.tercero_id = v_tb and d.tercero_numero_documento = '10203040' and d.tercero_tipo_documento = 'nit' and d.tercero_dv = 3)) = 2
+                        where (d.tercero_id = v_ta and d.tercero_numero_documento = v_nit27a and d.tercero_tipo_documento = 'nit')
+                           or (d.tercero_id = v_tb and d.tercero_numero_documento = v_nit27c and d.tercero_tipo_documento = 'nit'
+                               and d.tercero_dv = public.terceros_dv(v_nit27c))) = 2
                  then ' / copias intactas' else ' / copias cambiadas' end
        || case when exists (select 1 from public.terceros_cambios c where c.tercero_id = v_ta and c.operacion = 'update'
                              and c.campos @> array['numero_documento', 'digito_verificacion'])
@@ -5295,6 +5433,7 @@ begin
   -- 23.28 Copia cerrada fuera de borrador: el miembro publica con
   -- aplicar_transicion; refrescar o cambiar de tercero se niega, otra
   -- columna cambia y la copia sigue igual
+  v_caso := '23.28';
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-pub');
   insert into public.prueba_rls_ter_docs (id, tercero_id) values (v_d28, v_t1);
   w := pg_temp.prueba_rls_ter_como(v_jm, format(
@@ -5303,13 +5442,14 @@ begin
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set tercero_nombre = null where id = %L', v_d28))
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set tercero_id = %L where id = %L', v_t4, v_d28))
        || ' / ' || pg_temp.prueba_rls_ter_como(v_jm, format('update public.prueba_rls_ter_docs set nota = ''Prueba'' where id = %L', v_d28));
-  v := v || case when (select d.tercero_id = v_t1 and d.tercero_nombre = 'Prueba RLS uno' and d.tercero_numero_documento = '900123456'
+  v := v || case when (select d.tercero_id = v_t1 and d.tercero_nombre = 'Prueba RLS uno' and d.tercero_numero_documento = v_nit1
                        from public.prueba_rls_ter_docs d where d.id = v_d28) then ' copia intacta' else ' copia cambiada' end;
   perform pg_temp.prueba_rls_ter_rol(v_miembro, 'prueba-rls-ter-edit');
   r := r || E'\n' || case when v = 'publicado / 42501 terceros_referencia_cerrada / 42501 terceros_referencia_cerrada / 1 filas copia intacta' then 'OK      ' else 'FALLA   ' end || '23.28 documento publicado: tercero_nombre nulo; otro tercero_id; otra columna → 42501 terceros_referencia_cerrada ×2 / 1 fila con la copia intacta · ' || v || ' (transición: ' || w || ')';
 
   -- 23.29 Freno de la auditoría (02b y 02d): con el tope de 300 lleno, la
   -- importación y la exportación siguen dejando su fila
+  v_caso := '23.29';
   if to_regprocedure('public.audit_log_freno()') is null then
     r := r || E'\nOMITIDO 23.29 freno de la auditoría · falta 02b-auditoria-freno.sql';
   else
@@ -5338,6 +5478,7 @@ begin
   end if;
 
   -- 23.2 Con app_terceros: lee las cuatro tablas, no crea ni cambia
+  v_caso := '23.2';
   if v_real_edit then
     r := r || E'\nOMITIDO 23.2  solo lectura · la cuenta miembro ya tiene edit_terceros por un rol de la instalación';
   else
@@ -5357,6 +5498,7 @@ begin
 
   -- 23.1 Solo miembro (sin roles de prueba), con el módulo activo y filas en
   -- todo: no lee las cuatro tablas ni crea
+  v_caso := '23.1';
   if v_real_ver then
     r := r || E'\nOMITIDO 23.1  solo miembro · la cuenta miembro ya ve Terceros por un rol de la instalación';
   else
@@ -5372,6 +5514,1283 @@ begin
   end if;
 
   perform pg_temp.prueba_rls_ter_rol(v_miembro, null);
+  exception when others then
+    get stacked diagnostics v_x = message_text, w = pg_exception_context;
+    r := r || E'\nFALLA   ' || rpad(v_caso, 6) || 'error sin capturar; la sección 23 se corta aquí y los casos que siguen no corren · '
+         || sqlstate || ' ' || v_x || ' · ' || replace(w, E'\n', ' ← ');
+  end;
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('rls.res', current_setting('rls.res') || r, true);
+end $$;
+
+-- ============ 24) Compras: órdenes, aprobación, recepciones y puente con Existencias ============
+-- 29-compras.sql con productos, terceros y compras activos en la
+-- transacción (se deshace); Existencias inactivo en los casos base y activo
+-- en los del puente (24.20 a 24.27, 24.39 y 24.40), que salen OMITIDO si
+-- falta 24b-inventario-externa.sql o 29b-compras-inventario.sql. Roles de
+-- prueba prueba-rls-com-ver (app_compras), -edit (más edit_compras), -apr
+-- (más aprobar_compras), -rec (app_compras y recibir_compras), -inv
+-- (app_inventario y publicar_inventario), -pub (solo publicar_inventario) y
+-- -solo-apr (solo aprobar_compras), que se asignan y quitan a la cuenta
+-- miembro como postgres entre casos. Membresías controladas: al empezar se
+-- borran de user_roles las filas de toda cuenta que no sea la miembro ni la
+-- admin de prueba, y los roles que no son de prueba pierden los permisos de
+-- Compras y de Existencias; así compras_aprobadores() solo ve lo que arma
+-- cada caso. Todo lo que emite, aprueba, publica o anula va por RPC como la
+-- cuenta miembro o la admin (pg_temp.prueba_rls_com_accion y _rec, con la
+-- huella leída antes por la misma sesión), nunca como postgres. Tras cada
+-- publicación o anulación, las comprobaciones 54 y 55 y, con Existencias,
+-- la 36, la 37 y los datos de la 58 tienen que dar cero
+-- (pg_temp.prueba_rls_com_cuadre). Las relecturas van en su propia
+-- sentencia. 24.2 y 24.1 van al final, con filas en todo.
+do $$
+declare
+  r text := '';
+  v text;
+  w text;
+  v_x text;
+  v_23a text := '';
+  v_cuadre text;
+  v_cero text;
+  v_num text;
+  v_h text;
+  v_tope text;
+  v_n int;
+  v_m int;
+  v_ms int;
+  v_ms2 int;
+  i int;
+  v_miembro uuid := nullif(current_setting('rls.miembro'), '')::uuid;
+  v_admin uuid := nullif(current_setting('rls.admin'), '')::uuid;
+  v_jm text;
+  v_ja text;
+  v_hoy date;
+  v_moneda text;
+  v_otra text;
+  v_inv boolean;
+  v_puente boolean;
+  v_t0 timestamptz;
+  v_t uuid := gen_random_uuid();
+  v_t2 uuid := gen_random_uuid();
+  v_ta uuid := gen_random_uuid();
+  v_p1 uuid := gen_random_uuid();
+  v_pc uuid := gen_random_uuid();
+  v_pk uuid := gen_random_uuid();
+  v_pl uuid := gen_random_uuid();
+  v_ps uuid := gen_random_uuid();
+  v_pv uuid := gen_random_uuid();
+  v_pn uuid := gen_random_uuid();
+  v_pa uuid := gen_random_uuid();
+  v_ph uuid := gen_random_uuid();
+  v_b uuid;
+  v_l uuid;
+  v_l2 uuid;
+  v_d uuid;
+  v_e uuid;
+  v_o3 uuid := gen_random_uuid();
+  v_o5 uuid;
+  v_o7 uuid;
+  v_o8 uuid;
+  v_o9 uuid;
+  v_o10 uuid;
+  v_o11a uuid;
+  v_o11b uuid;
+  v_e1 uuid;
+  v_e2 uuid;
+  v_e3 uuid;
+  v_e4 uuid;
+  v_e5 uuid;
+  v_e6 uuid;
+  v_e7 uuid;
+  v_o15 uuid;
+  v_o16 uuid;
+  v_o19 uuid;
+  v_o19b uuid;
+  v_o20 uuid;
+  v_o21 uuid;
+  v_o22 uuid;
+  v_o23 uuid;
+  v_o26 uuid;
+  v_o27 uuid;
+  v_o28 uuid;
+  v_o32 uuid := gen_random_uuid();
+  v_o33 uuid;
+  v_o34 uuid;
+  v_o35 uuid;
+  v_o35b uuid;
+  v_o36 uuid;
+  v_o37a uuid;
+  v_o37b uuid;
+  v_o38a uuid;
+  v_o38b uuid;
+  v_o40 uuid;
+  v_o41 uuid;
+  v_o42 uuid;
+  v_r14 uuid := gen_random_uuid();
+  v_r15a uuid;
+  v_r15x uuid;
+  v_r15b uuid;
+  v_r16a uuid;
+  v_r16b uuid;
+  v_r20 uuid;
+  v_r20n uuid;
+  v_r21a uuid;
+  v_r21b uuid;
+  v_r22a uuid;
+  v_r22b uuid;
+  v_r22c uuid;
+  v_r23 uuid;
+  v_r26 uuid;
+  v_r27 uuid;
+  v_r28 uuid;
+  v_r32 uuid := gen_random_uuid();
+  v_r33 uuid;
+  v_r35 uuid;
+  v_r35b uuid;
+  v_r35c uuid;
+  v_r39 uuid;
+  v_r40 uuid;
+  v_ext uuid := gen_random_uuid();
+  v_caso text := '24';
+begin
+  if current_setting('rls.txid', true) is distinct from txid_current()::text then
+    raise exception 'rls-simulacion: correr el archivo entero de una vez (BEGIN … ROLLBACK), no una sección suelta';
+  end if;
+  if to_regclass('public.compras_ordenes') is null or to_regprocedure('public.compras_orden_cambiar(uuid,text,text,text)') is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 24    compras · falta 29-compras.sql', true);
+    return;
+  end if;
+  if v_miembro is null or v_admin is null then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 24    compras · faltan las cuentas miembro o admin', true);
+    return;
+  end if;
+  v_jm := json_build_object('sub', v_miembro, 'role', 'authenticated', 'aal', 'aal1')::text;
+  v_ja := json_build_object('sub', v_admin, 'role', 'authenticated', 'aal', 'aal2')::text;
+  v_inv := to_regclass('public.inventario_documentos') is not null;
+  -- Lo que da pg_temp.prueba_rls_com_cuadre cuando todo cuadra
+  v_cero := case when v_inv then '0/0 0/0/0/0' else '0/0' end;
+  v_puente := v_inv and to_regprocedure('public.inventario_entrada_externa(text,uuid,uuid,date,jsonb,text)') is not null
+              and exists (select 1 from pg_catalog.pg_constraint k
+                           where k.conrelid = 'public.compras_recepciones'::regclass and k.conname = 'compras_recepciones_bodega_id_fkey');
+
+  -- Datos de prueba, como postgres: módulos (Existencias inactivo en los
+  -- casos base), sin fecha de bloqueo que estorbe, sin umbral y sin negativas
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('rls.com_error', '', true);
+  begin
+    insert into public.modulos_instalacion (slug, activo) values ('productos', true), ('terceros', true), ('compras', true)
+    on conflict (slug) do update set activo = true;
+    insert into public.modulos_instalacion (slug, activo) values ('inventario', false)
+    on conflict (slug) do update set activo = false;
+  exception when others then
+    perform set_config('rls.res', current_setting('rls.res') || E'\nOMITIDO 24    compras · no se pudo activar el módulo en la transacción: ' || sqlstate, true);
+    return;
+  end;
+
+  -- Red de la sección (sin sangría propia), como en la 23: un error que
+  -- ningún caso captura deshace lo escrito por la sección y queda como FALLA
+  -- del caso en curso (v_caso); los casos que siguen no corren, pero la
+  -- simulación llega al resultado
+  begin
+  v_hoy := (now() at time zone public.zona_instalacion())::date;
+  select i.moneda_base into v_moneda from public.instalacion i where i.id = 1;
+  v_otra := case when v_moneda = 'USD' then 'EUR' else 'USD' end;
+  insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre para la simulación');
+  update public.instalacion
+     set ajustes = case when v_inv then jsonb_set(ajustes #- '{compras,umbral_aprobacion}', '{inventario}',
+                                                  coalesce(ajustes -> 'inventario', '{}'::jsonb) || '{"negativas": false}'::jsonb)
+                        else ajustes #- '{compras,umbral_aprobacion}' end
+   where id = 1;
+
+  -- Membresías controladas (B6): solo la miembro y la admin de prueba tienen
+  -- roles, y ningún rol que no sea de prueba da permisos de Compras ni de
+  -- Existencias
+  delete from public.user_roles ur where ur.user_id not in (v_miembro, v_admin);
+  delete from public.user_roles ur where ur.user_id = v_miembro and ur.role like 'prueba-rls-%';
+  update public.roles k
+     set permissions = array(select x from unnest(k.permissions) x
+                              where x not in ('app_compras', 'edit_compras', 'aprobar_compras', 'recibir_compras',
+                                              'app_inventario', 'edit_inventario', 'publicar_inventario', 'ver_costos'))
+   where k.name not like 'prueba-rls-%';
+  insert into public.roles (name, permissions) values
+    ('prueba-rls-com-ver', array['app_compras']),
+    ('prueba-rls-com-edit', array['app_compras', 'edit_compras']),
+    ('prueba-rls-com-apr', array['app_compras', 'edit_compras', 'aprobar_compras']),
+    ('prueba-rls-com-rec', array['app_compras', 'recibir_compras']),
+    ('prueba-rls-com-inv', array['app_inventario', 'publicar_inventario']),
+    ('prueba-rls-com-pub', array['publicar_inventario']),
+    ('prueba-rls-com-solo-apr', array['aprobar_compras']);
+
+  -- Catálogo, terceros y bodega
+  insert into public.productos_unidades (clave, nombre, decimales) values ('prueba_rls_com_media', 'Prueba RLS com media', 0)
+  on conflict do nothing;
+  insert into public.productos_impuestos (clave, nombre, tipo, tratamiento, porcentaje)
+  values ('prueba_rls_com_arch', 'Prueba RLS archivado', 'otro', 'gravado', 8);
+  -- Clase de IVA propia, al 19 %: los productos de la sección no toman la
+  -- predeterminada, que depende de la base (la sección 18 deja la suya, al 7 %)
+  insert into public.productos_impuestos (clave, nombre, tipo, tratamiento, porcentaje)
+  values ('prueba_rls_com_iva', 'Prueba RLS com IVA', 'iva', 'gravado', 19);
+  update public.productos_impuestos set archivado_en = now() where clave = 'prueba_rls_com_arch';
+  insert into public.productos (id, codigo, nombre) values (v_p1, 'PRUEBA-RLS-COM-1', 'Prueba RLS com uno');
+  insert into public.productos (id, codigo, nombre) values (v_pc, 'PRUEBA-RLS-COM-C', 'Prueba RLS com caja');
+  insert into public.productos (id, codigo, nombre, unidad_base, impuesto) values (v_pk, 'PRUEBA-RLS-COM-K', 'Prueba RLS com kilo', 'kg', 'iva_excluido');
+  insert into public.productos (id, codigo, nombre, tipo) values (v_pv, 'PRUEBA-RLS-COM-V', 'Prueba RLS com servicio', 'servicio');
+  insert into public.productos (id, codigo, nombre, comprable) values (v_pn, 'PRUEBA-RLS-COM-N', 'Prueba RLS com no comprable', false);
+  insert into public.productos (id, codigo, nombre) values (v_pa, 'PRUEBA-RLS-COM-A', 'Prueba RLS com archivado');
+  insert into public.productos (id, codigo, nombre) values (v_ph, 'PRUEBA-RLS-COM-H', 'Prueba RLS com media unidad');
+  insert into public.productos_conversiones (producto_id, unidad, factor) values
+    (v_pc, 'caja', 12), (v_pc, 'paquete', 6), (v_ph, 'prueba_rls_com_media', 0.5);
+  if v_inv then
+    execute format('insert into public.productos (id, codigo, nombre, seguimiento) values (%L, %L, %L, %L), (%L, %L, %L, %L)',
+                   v_pl, 'PRUEBA-RLS-COM-L', 'Prueba RLS com lote', 'lote', v_ps, 'PRUEBA-RLS-COM-S', 'Prueba RLS com serie', 'serie');
+    execute 'insert into public.inventario_bodegas (codigo, nombre) values (''PRUEBA-RLS-COM-B'', ''Prueba RLS compras'') returning id' into v_b;
+  end if;
+  update public.productos set impuesto = 'prueba_rls_com_iva' where id in (v_p1, v_pc, v_pv, v_pn, v_pa, v_ph, v_pl, v_ps);
+  -- Documentos de los terceros: libres en la base, como en la 23 (la
+  -- función se crea de nuevo porque la 23 pudo omitirse o deshacerse)
+  create or replace function pg_temp.prueba_rls_doc_libre(p_base bigint) returns text language plpgsql as $f$
+  declare
+    v bigint := p_base;
+  begin
+    while exists (select 1 from public.terceros t where t.numero_documento = v::text)
+          or v::text = any (string_to_array(current_setting('rls.docs', true), ',')) loop
+      v := v + 1;
+    end loop;
+    perform set_config('rls.docs', concat_ws(',', nullif(current_setting('rls.docs', true), ''), v::text), true);
+    return v::text;
+  end;
+  $f$;
+  insert into public.terceros (id, naturaleza, tipo_documento, numero_documento, nombres) values
+    (v_t, 'natural', 'cc', pg_temp.prueba_rls_doc_libre(1029391), 'Prueba RLS proveedor'),
+    (v_t2, 'natural', 'cc', pg_temp.prueba_rls_doc_libre(1029392), 'Prueba RLS sin rol'),
+    (v_ta, 'natural', 'cc', pg_temp.prueba_rls_doc_libre(1029393), 'Prueba RLS archivado');
+
+  -- Funciones temporales de la prueba (pg_temp, se deshacen con todo)
+  create function pg_temp.prueba_rls_com_rol(p_usuario uuid, p_roles text[]) returns void language plpgsql as $f$
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    delete from public.user_roles where user_id = p_usuario and role like 'prueba-rls-com-%';
+    insert into public.user_roles (user_id, role) select p_usuario, x from unnest(coalesce(p_roles, '{}')) x;
+  end;
+  $f$;
+
+  -- Umbral de aprobación: null (SQL) quita la clave; un jsonb la fija
+  create function pg_temp.prueba_rls_com_umbral(p jsonb) returns void language sql as $f$
+    update public.instalacion
+       set ajustes = case when p is null then ajustes #- '{compras,umbral_aprobacion}'
+                          else jsonb_set(ajustes, '{compras}', coalesce(ajustes -> 'compras', '{}'::jsonb) || jsonb_build_object('umbral_aprobacion', p)) end
+     where id = 1;
+  $f$;
+
+  -- Ejecuta p_sql con la sesión de p_claims (como authenticated) o, con
+  -- null, como postgres: una consulta devuelve su primer valor; un insert,
+  -- «entró»; un update o un delete, «N filas»; un error, el SQLSTATE con su
+  -- pista o el nombre de la restricción
+  create function pg_temp.prueba_rls_com_como(p_claims text, p_sql text) returns text language plpgsql as $f$
+  declare
+    v text;
+    w text;
+    c text;
+    n bigint;
+  begin
+    perform set_config('request.jwt.claims', coalesce(p_claims, ''), true);
+    if p_claims is not null then
+      set local role authenticated;
+    end if;
+    begin
+      if p_sql ~* '^[[:space:]]*(select|with)' then
+        execute p_sql into v;
+        v := coalesce(v, 'nulo');
+      else
+        execute p_sql;
+        get diagnostics n = row_count;
+        v := case when p_sql ~* '^[[:space:]]*insert' then 'entró' else n || ' filas' end;
+      end if;
+    exception when others then
+      -- Solo la pista propia (un identificador): otra de la base, como la de
+      -- Supabase en un 42501 por falta de grant, se descarta
+      get stacked diagnostics w = pg_exception_hint, c = constraint_name;
+      v := rtrim(sqlstate || ' ' || coalesce(substring(w from '^[a-z][a-z0-9_]*$'), c, ''));
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    return v;
+  end;
+  $f$;
+
+  -- Orden con sus líneas, con la sesión de p_claims o como postgres. Cada
+  -- línea: p (producto), c (cantidad), u (unidad), precio e imp (clase).
+  -- Devuelve el id; ante un error, null y el error en rls.com_error
+  create function pg_temp.prueba_rls_com_orden(p_claims text, p_tercero uuid, p_lineas jsonb, p_fecha date default null)
+  returns uuid language plpgsql as $f$
+  declare
+    v_id uuid := gen_random_uuid();
+    x record;
+    w text;
+  begin
+    perform set_config('request.jwt.claims', coalesce(p_claims, ''), true);
+    if p_claims is not null then
+      set local role authenticated;
+    end if;
+    insert into public.compras_ordenes (id, tercero_id, fecha) values (v_id, p_tercero, p_fecha);
+    for x in select e.value as f, e.n from jsonb_array_elements(coalesce(p_lineas, '[]'::jsonb)) with ordinality as e(value, n) loop
+      insert into public.compras_ordenes_lineas (id, orden_id, orden, producto_id, unidad, cantidad, precio_unitario, impuesto)
+      values (gen_random_uuid(), v_id, x.n, (x.f ->> 'p')::uuid, x.f ->> 'u', (x.f ->> 'c')::numeric, (x.f ->> 'precio')::numeric, x.f ->> 'imp');
+    end loop;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    return v_id;
+  exception when others then
+    get stacked diagnostics w = pg_exception_hint;
+    perform set_config('rls.com_error', rtrim(sqlstate || ' ' || coalesce(substring(w from '^[a-z][a-z0-9_]*$'), '')), true);
+    return null;
+  end;
+  $f$;
+
+  -- Recepción con sus líneas, como postgres. Cada línea: n (número de la
+  -- línea de la orden), c, u, lote y vence. Ante un error, null
+  create function pg_temp.prueba_rls_com_recepcion(p_orden uuid, p_lineas jsonb, p_bodega uuid default null, p_fecha date default null)
+  returns uuid language plpgsql as $f$
+  declare
+    v_id uuid := gen_random_uuid();
+    x record;
+    w text;
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into public.compras_recepciones (id, orden_id, fecha, bodega_id) values (v_id, p_orden, p_fecha, p_bodega);
+    for x in select e.value as f, e.n from jsonb_array_elements(coalesce(p_lineas, '[]'::jsonb)) with ordinality as e(value, n) loop
+      insert into public.compras_recepciones_lineas (recepcion_id, orden_linea_id, orden, unidad, cantidad, lote_codigo, lote_vencimiento)
+      values (v_id, (select l.id from public.compras_ordenes_lineas l where l.orden_id = p_orden and l.orden = (x.f ->> 'n')::int),
+              x.n, x.f ->> 'u', (x.f ->> 'c')::numeric, x.f ->> 'lote', (x.f ->> 'vence')::date);
+    end loop;
+    return v_id;
+  exception when others then
+    get stacked diagnostics w = pg_exception_hint;
+    perform set_config('rls.com_error', rtrim(sqlstate || ' ' || coalesce(substring(w from '^[a-z][a-z0-9_]*$'), '')), true);
+    return null;
+  end;
+  $f$;
+
+  -- Acción sobre la orden por RPC con la sesión de p_claims y la huella que
+  -- esa sesión lee antes ('nula' manda p_version nula; otro texto se manda
+  -- tal cual). Devuelve el estado de la orden después, o el SQLSTATE con la
+  -- pista
+  create function pg_temp.prueba_rls_com_accion(p_claims text, p_id uuid, p_accion text, p_motivo text default null,
+                                                 p_version text default null)
+  returns text language plpgsql as $f$
+  declare
+    v text;
+    w text;
+    v_h text;
+  begin
+    perform set_config('request.jwt.claims', p_claims, true);
+    set local role authenticated;
+    begin
+      v_h := case when p_version = 'nula' then null when p_version is null then public.compras_orden_huella(p_id) else p_version end;
+      perform public.compras_orden_cambiar(p_id, p_accion, v_h, p_motivo);
+      v := 'hecho';
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint;
+      v := rtrim(sqlstate || ' ' || coalesce(substring(w from '^[a-z][a-z0-9_]*$'), ''));
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    if v = 'hecho' then
+      select o.estado into v from public.compras_ordenes o where o.id = p_id;
+    end if;
+    return v;
+  end;
+  $f$;
+
+  -- Publicar o anular una recepción por RPC: el estado de la recepción
+  -- después, o el SQLSTATE con la pista
+  create function pg_temp.prueba_rls_com_rec(p_claims text, p_id uuid, p_accion text, p_motivo text default null)
+  returns text language plpgsql as $f$
+  declare
+    v text;
+    w text;
+  begin
+    perform set_config('request.jwt.claims', p_claims, true);
+    set local role authenticated;
+    begin
+      perform public.compras_recepcion_cambiar(p_id, p_accion, p_motivo);
+      v := 'hecho';
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint;
+      v := rtrim(sqlstate || ' ' || coalesce(substring(w from '^[a-z][a-z0-9_]*$'), ''));
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    if v = 'hecho' then
+      select k.estado into v from public.compras_recepciones k where k.id = p_id;
+    end if;
+    return v;
+  end;
+  $f$;
+
+  -- Comprobaciones 54 y 55 y, con Existencias, la 36, la 37 y los datos de
+  -- la 58: '0/0' o '0/0 0/0/0/0'
+  create function pg_temp.prueba_rls_com_cuadre() returns text language plpgsql as $f$
+  declare
+    v text;
+    n54 int;
+    n55 int;
+    n36 int;
+    n37 int;
+    n58a int;
+    n58b int;
+  begin
+    select count(*) into n54
+      from public.compras_ordenes_lineas l
+      full outer join (select rl.orden_linea_id, sum(rl.cantidad_base) as q
+                         from public.compras_recepciones_lineas rl
+                         join public.compras_recepciones k on k.id = rl.recepcion_id and k.estado = 'publicada'
+                        group by rl.orden_linea_id) x on x.orden_linea_id = l.id
+     where coalesce(l.cantidad_recibida_base, 0) <> coalesce(x.q, 0);
+    select (select count(*) from public.compras_ordenes_lineas l where l.cantidad_recibida_base > l.cantidad_base)
+         + (select count(*) from public.compras_ordenes o
+             where o.estado in ('borrador', 'por_aprobar', 'aprobada', 'anulada')
+               and exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base > 0))
+         + (select count(*) from public.compras_ordenes o
+             where o.estado = 'recibida'
+               and exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base < l.cantidad_base))
+         + (select count(*) from public.compras_ordenes o
+             where o.estado = 'recibida_parcial'
+               and (not exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base > 0)
+                    or not exists (select 1 from public.compras_ordenes_lineas l where l.orden_id = o.id and l.cantidad_recibida_base < l.cantidad_base)))
+         + (select count(*) from public.compras_recepciones k join public.compras_ordenes o on o.id = k.orden_id
+             where k.estado = 'publicada' and o.estado in ('borrador', 'por_aprobar'))
+      into n55;
+    v := n54 || '/' || n55;
+    if to_regclass('public.inventario_movimientos') is not null then
+      select count(*) into n36
+        from public.inventario_saldos s
+        full outer join (select x.producto_id, x.bodega_id, x.lote_id, sum(x.q) as q
+                           from (select m.producto_id, m.hacia_id as bodega_id, m.lote_id, m.cantidad as q from public.inventario_movimientos m
+                                 union all
+                                 select m.producto_id, m.desde_id, m.lote_id, -m.cantidad from public.inventario_movimientos m) x
+                           join public.inventario_bodegas b on b.id = x.bodega_id and b.tipo = 'interna'
+                          group by x.producto_id, x.bodega_id, x.lote_id) l
+          on l.producto_id = s.producto_id and l.bodega_id = s.bodega_id
+         and coalesce(l.lote_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce(s.lote_id, '00000000-0000-0000-0000-000000000000'::uuid)
+       where coalesce(s.cantidad, 0) <> coalesce(l.q, 0);
+      select count(*) into n37
+        from public.inventario_costos c
+        full outer join (select s.producto_id, sum(s.cantidad) as q from public.inventario_saldos s group by s.producto_id) s
+          on s.producto_id = c.producto_id
+       where coalesce(c.cantidad, 0) <> coalesce(s.q, 0) or (coalesce(c.cantidad, 0) = 0 and coalesce(c.valor, 0) <> 0);
+      select count(*) into n58a
+        from public.compras_recepciones k
+        left join public.inventario_documentos d on d.id = k.entrada_id
+       where k.mueve_existencias
+         and (d.id is null or d.origen <> 'compras' or d.origen_id is distinct from k.id
+              or (k.estado = 'publicada') <> (d.estado = 'publicado') or (k.estado = 'anulada') <> (d.estado = 'anulado'));
+      select count(*) into n58b
+        from (select k.id, rl.producto_id, sum(rl.cantidad_base) as q
+                from public.compras_recepciones k
+                join public.compras_recepciones_lineas rl on rl.recepcion_id = k.id
+                join public.productos p on p.id = rl.producto_id and p.tipo = 'bien'
+               where k.mueve_existencias group by k.id, rl.producto_id) a
+        full outer join (select k.id, l.producto_id, sum(l.cantidad_base) as q
+                           from public.compras_recepciones k
+                           join public.inventario_lineas l on l.documento_id = k.entrada_id
+                          where k.mueve_existencias group by k.id, l.producto_id) b
+          on b.id = a.id and b.producto_id = a.producto_id
+       where coalesce(a.q, 0) <> coalesce(b.q, 0);
+      v := v || ' ' || n36 || '/' || n37 || '/' || n58a || '/' || n58b;
+    end if;
+    return v;
+  end;
+  $f$;
+
+  -- 24.3 Con edit_compras: alta mandando estado, número, total o autoría
+  -- (sin grant de columna); alta válida con id del formulario; repetirla
+  v_caso := '24.3';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+  v := pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_ordenes (tercero_id, estado) values (%L, ''aprobada'')', v_t))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_ordenes (tercero_id, numero) values (%L, ''OC-PRUEBA'')', v_t))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_ordenes (tercero_id, total) values (%L, 1)', v_t))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_ordenes (tercero_id, created_by) values (%L, %L)', v_t, v_admin))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_ordenes (id, tercero_id, creado_via) values (%L, %L, ''api'')', v_o3, v_t))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_ordenes (id, tercero_id, creado_via) values (%L, %L, ''api'')', v_o3, v_t));
+  v := v || coalesce((select ' ' || o.estado || case when o.created_by = v_miembro and o.numero is null and o.editores = '{}' then ' miembro' else ' otro' end
+                        from public.compras_ordenes o where o.id = v_o3), ' sin fila');
+  r := r || E'\n' || case when v = '42501 / 42501 / 42501 / 42501 / entró / 23505 compras_ordenes_pkey borrador miembro' then 'OK      ' else 'FALLA   ' end || '24.3  con edit_compras: alta con estado, número, total o autoría (sin grant); válida; repetida → 42501 ×4 / entró / 23505 compras_ordenes_pkey, borrador del miembro · ' || v;
+
+  -- 24.4 Líneas que la base rechaza, columnas sin grant, línea válida sin
+  -- clase, con la excluida y con una clase archivada
+  v_caso := '24.4';
+  v := '';
+  foreach v_x in array array[
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, precio_unitario) values (%L, %L, 1, 10)', v_o3, v_pn),
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, precio_unitario) values (%L, %L, 0, 10)', v_o3, v_p1),
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, precio_unitario) values (%L, %L, 1.5, 10)', v_o3, v_p1),
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, precio_unitario) values (%L, %L, 1, -1)', v_o3, v_p1),
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, subtotal) values (%L, %L, 1, 10)', v_o3, v_p1),
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, porcentaje_impuesto) values (%L, %L, 1, 0)', v_o3, v_p1),
+    format('insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, cantidad_recibida_base) values (%L, %L, 1, 1)', v_o3, v_p1)] loop
+    v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, v_x);
+  end loop;
+  v_l := gen_random_uuid();
+  v_l2 := gen_random_uuid();
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_ordenes_lineas (id, orden_id, producto_id, cantidad, precio_unitario) values (%L, %L, %L, 3, 1000.555)',
+         v_l, v_o3, v_p1));
+  v := v || coalesce((select ' ' || trim_scale(l.subtotal) || ' ' || l.subtotal_moneda || ' ' || l.impuesto
+                        from public.compras_ordenes_lineas l where l.id = v_l), ' sin fila');
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_ordenes_lineas (id, orden_id, producto_id, cantidad, precio_unitario, impuesto) values (%L, %L, %L, 1, 10, ''iva_excluido'')',
+         v_l2, v_o3, v_p1));
+  v := v || coalesce((select ' ' || l.impuesto || ' ' || trim_scale(l.porcentaje_impuesto) from public.compras_ordenes_lineas l where l.id = v_l2), ' sin fila');
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, precio_unitario, impuesto) values (%L, %L, 1, 10, ''prueba_rls_com_arch'')',
+         v_o3, v_p1));
+  v := substr(v, 4);
+  r := r || E'\n' || case when v = '23514 compras_no_comprable / 23514 compras_cantidad / 23514 compras_decimales / 23514 compras_ordenes_lineas_precio_unitario_check / 42501 / 42501 / 42501 / entró 3001.67 ' || v_moneda || ' prueba_rls_com_iva /entró iva_excluido 0 / 23514 productos_impuesto_archivado' then 'OK      ' else 'FALLA   ' end || '24.4  líneas: no comprable, cantidad 0, 1,5 und, precio −1; subtotal, porcentaje o recibido (sin grant); válida; excluida; clase archivada → 23514 ×4 / 42501 ×3 / entró 3001.67 en la moneda base con la clase del producto / entró excluida 0 / 23514 productos_impuesto_archivado · ' || v;
+
+  -- 24.5 Las tres líneas de 5.2 del diseño y su desglose
+  v_caso := '24.5';
+  v_o5 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(
+            jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67),
+            jsonb_build_object('p', v_pc, 'c', 3, 'u', 'caja', 'precio', 99999.99),
+            jsonb_build_object('p', v_pk, 'c', 2.5, 'precio', 4000, 'imp', 'iva_excluido')));
+  v := pg_temp.prueba_rls_com_como(v_jm, format(
+         'select string_agg(d.impuesto || '':'' || d.base::numeric(20, 2) || '':'' || d.valor::numeric(20, 2), '','' order by d.impuesto) from public.compras_orden_desglose(%L) d',
+         v_o5));
+  r := r || E'\n' || case when v = 'iva_excluido:10000.00:0.00,prueba_rls_com_iva:423456.67:80456.77' then 'OK      ' else 'FALLA   ' end || '24.5  desglose de las tres líneas de 5.2 → excluido 10 000 / 0; IVA 423 456,67 / 80 456,77 · ' || v || ' ' || current_setting('rls.com_error');
+
+  -- 24.6 Sin umbral: emitir
+  v_caso := '24.6';
+  select count(*) into v_n from public.audit_log a where a.action = 'estados.transicion' and a.entity_id = v_o5::text and a.user_id = v_miembro;
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o5, 'emitir');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') || case when o.numero is not null then ' con número' else ' sin número' end
+                             || ' ' || trim_scale(o.total) || ' ' || (select count(*) from public.compras_ordenes_impuestos k where k.orden_id = o.id)
+                        from public.compras_ordenes o where o.id = v_o5), ' sin fila');
+  v := v || ' ' || coalesce((select x.creado_via from public.terceros_roles x where x.tercero_id = v_t and x.rol = 'proveedor'), 'sin rol')
+       || ' ' || (select count(*) from public.terceros_cambios c where c.tercero_id = v_t and c.entidad = 'rol' and c.operacion = 'insert')
+       || ' ' || ((select count(*) from public.audit_log a
+                    where a.action = 'estados.transicion' and a.entity_id = v_o5::text and a.user_id = v_miembro) - v_n);
+  r := r || E'\n' || case when v = 'aprobada automatica con número 513913.44 2 regla 1 1' then 'OK      ' else 'FALLA   ' end || '24.6  sin umbral: emitir → aprobada automática con número, total 513 913,44, dos clases, rol proveedor por regla con su historial y una transición del miembro · ' || v;
+
+  -- 24.7 Umbral 100 000: emitir; la transición directa; las funciones del dueño
+  v_caso := '24.7';
+  perform pg_temp.prueba_rls_com_umbral('100000'::jsonb);
+  v_o7 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o7, 'emitir');
+  v := v || coalesce((select ' ' || trim_scale(o.umbral_aprobacion) from public.compras_ordenes o where o.id = v_o7), ' sin umbral');
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-apr']);
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'select ''transición'' from public.aplicar_transicion(''compras_orden'', %L, ''por_aprobar'', ''aprobada'')', v_o7));
+  v := v || ' / ' || has_function_privilege('authenticated', 'public.series_siguiente(text,date)', 'execute')::text
+       || ' ' || has_function_privilege('authenticated', 'public.compras_aprobadores(uuid[])', 'execute')::text
+       || ' ' || has_function_privilege('authenticated', 'public.terceros_rol_asegurar(uuid,text)', 'execute')::text;
+  r := r || E'\n' || case when v = 'por_aprobar 100000 / 42501 / false false false' then 'OK      ' else 'FALLA   ' end || '24.7  umbral 100 000: emitir; aplicar_transicion directa con aprobar_compras; authenticated ejecuta series_siguiente, compras_aprobadores, terceros_rol_asegurar → por_aprobar 100000 / 42501 / false ×3 · ' || v;
+
+  -- 24.8 Dos aprobadores (la miembro con aprobar_compras y la admin): la
+  -- miembro, que la creó, aprueba; la admin aprueba
+  v_caso := '24.8';
+  v_o8 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o8, 'emitir');
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o8, 'aprobar') || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o8, 'aprobar');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') || case when o.aprobada_por = v_admin then ' admin' else ' otro' end
+                        from public.compras_ordenes o where o.id = v_o8), '');
+  r := r || E'\n' || case when w = 'por_aprobar' and v = '42501 compras_autoaprobacion / aprobada aprobador admin' then 'OK      ' else 'FALLA   ' end || '24.8  dos aprobadores: aprueba la autora; aprueba la admin → 42501 compras_autoaprobacion / aprobada por aprobador, la admin · ' || w || ' / ' || v;
+
+  -- 24.9 Un solo aprobador (la miembro sin aprobar_compras): la admin crea,
+  -- emite y aprueba
+  v_caso := '24.9';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+  v_o9 := pg_temp.prueba_rls_com_orden(v_ja, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  w := pg_temp.prueba_rls_com_accion(v_ja, v_o9, 'emitir');
+  v := public.compras_aprobadores('{}')::text || ' '
+       || public.compras_aprobadores((select coalesce(o.autores, '{}') from public.compras_ordenes o where o.id = v_o9))::text;
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o9, 'aprobar');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') || case when o.aprobada_por = v_admin then ' admin' else ' otro' end
+                        from public.compras_ordenes o where o.id = v_o9), '');
+  r := r || E'\n' || case when w = 'por_aprobar' and v = '1 0 / aprobada autoaprobada admin' then 'OK      ' else 'FALLA   ' end || '24.9  un solo aprobador: compras_aprobadores sin excluir y sin los autores; la admin aprueba lo suyo → 1 0 / aprobada autoaprobada por la admin · ' || w || ' / ' || v;
+
+  -- 24.10 Devolver sin motivo; con motivo; volver a emitir
+  v_caso := '24.10';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-apr']);
+  v_o10 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o10, 'emitir');
+  select o.numero into v_num from public.compras_ordenes o where o.id = v_o10;
+  v := pg_temp.prueba_rls_com_accion(v_ja, v_o10, 'devolver') || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o10, 'devolver', 'Prueba RLS devuelve');
+  v := v || coalesce((select ' ' || case when o.total is null and o.subtotal is null and o.impuestos is null and o.autores is null then 'nulos' else 'con totales' end
+                             || ' ' || (select count(*) from public.compras_ordenes_impuestos k where k.orden_id = o.id)
+                             || case when o.numero = v_num then ' conservado' else ' otro número' end
+                        from public.compras_ordenes o where o.id = v_o10), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o10, 'emitir');
+  v := v || coalesce((select case when o.numero = v_num then ' mismo' else ' otro' end from public.compras_ordenes o where o.id = v_o10), '');
+  r := r || E'\n' || case when w = 'por_aprobar' and v = '22023 compras_motivo / borrador nulos 0 conservado / por_aprobar mismo' then 'OK      ' else 'FALLA   ' end || '24.10 devolver sin motivo; con motivo; volver a emitir → 22023 / borrador sin totales ni desglose con el número / por_aprobar con el mismo número · ' || v;
+
+  -- 24.11 Umbral de texto con total 1 (falla cerrado); umbral null en JSON
+  v_caso := '24.11';
+  perform pg_temp.prueba_rls_com_umbral('"abc"'::jsonb);
+  v_o11a := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pk, 'c', 1, 'precio', 1, 'imp', 'iva_excluido')));
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o11a, 'emitir');
+  perform pg_temp.prueba_rls_com_umbral('null'::jsonb);
+  v_o11b := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pk, 'c', 1, 'precio', 10000000, 'imp', 'iva_excluido')));
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o11b, 'emitir');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') from public.compras_ordenes o where o.id = v_o11b), '');
+  perform pg_temp.prueba_rls_com_umbral(null);
+  r := r || E'\n' || case when v = 'por_aprobar / aprobada automatica' then 'OK      ' else 'FALLA   ' end || '24.11 umbral "abc" con total 1; umbral null con total 10 000 000 → por_aprobar (falla cerrado) / aprobada automática · ' || v;
+
+  -- 24.12 Emitir lo que no se emite: sin líneas, sin precio, producto
+  -- archivado, tercero archivado, fecha de mañana, fecha cerrada y otra
+  -- moneda base; ninguna sale de borrador ni toma número
+  v_caso := '24.12';
+  v_e1 := pg_temp.prueba_rls_com_orden(v_jm, v_t, '[]'::jsonb);
+  v_e2 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1)));
+  v_e3 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pa, 'c', 1, 'precio', 10)));
+  v_e4 := pg_temp.prueba_rls_com_orden(v_jm, v_ta, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+  v_e5 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)), v_hoy + 1);
+  v_e6 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)), v_hoy - 20);
+  v_e7 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+  update public.productos set archivado_en = now() where id = v_pa;
+  update public.terceros set archivado_en = now() where id = v_ta;
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_e1, 'emitir')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e2, 'emitir')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e3, 'emitir')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e4, 'emitir')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e5, 'emitir');
+  insert into public.bloqueos (fecha, motivo) values (v_hoy - 10, 'Prueba RLS cierra para 24.12');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e6, 'emitir');
+  insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre para la simulación');
+  update public.instalacion set moneda_base = v_otra where id = 1;
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e7, 'emitir');
+  update public.instalacion set moneda_base = v_moneda where id = 1;
+  select count(*) into v_n from public.compras_ordenes o
+   where o.id in (v_e1, v_e2, v_e3, v_e4, v_e5, v_e6, v_e7) and o.estado = 'borrador' and o.numero is null;
+  r := r || E'\n' || case when v = '23514 compras_sin_lineas / 23514 compras_sin_precio / 23514 compras_producto_archivado / 23514 compras_tercero_archivado / 22023 compras_fecha_futura / 23514 bloqueo_periodo / 23514 compras_moneda' and v_n = 7 then 'OK      ' else 'FALLA   ' end || '24.12 emitir sin líneas, sin precio, producto o tercero archivado, fecha de mañana, fecha cerrada y otra moneda base → su pista ×7 y siete borradores sin número · ' || v || ' / ' || v_n;
+
+  -- 24.13 Orden aprobada (24.6): cabecera, línea, borrado y copia del
+  -- tercero, como la miembro con edit_compras y como postgres
+  v_caso := '24.13';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+  v := pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes set referencia = ''Prueba'' where id = %L', v_o5))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes_lineas set cantidad = 1 where orden_id = %L', v_o5))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('delete from public.compras_ordenes where id = %L', v_o5))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes set tercero_nombre = null where id = %L', v_o5))
+       || ' / ' || pg_temp.prueba_rls_com_como(null, format('update public.compras_ordenes set tercero_nombre = null where id = %L', v_o5));
+  r := r || E'\n' || case when v = '0 filas / 0 filas / 0 filas / 0 filas / 42501 terceros_referencia_cerrada' then 'OK      ' else 'FALLA   ' end || '24.13 orden aprobada: cabecera, línea, borrado y copia del tercero; postgres la copia → 0 filas ×4 / 42501 terceros_referencia_cerrada · ' || v;
+
+  -- 24.14 Recepciones: sin recibir_compras; contra un borrador y una por
+  -- aprobar; válida; línea de otra orden; mandando producto_id; sin él
+  v_caso := '24.14';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-ver']);
+  v := pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_recepciones (orden_id) values (%L)', v_o5));
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec']);
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_recepciones (orden_id) values (%L)', v_o3))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_recepciones (orden_id) values (%L)', v_o7))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_recepciones (id, orden_id) values (%L, %L)', v_r14, v_o5));
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_recepciones_lineas (recepcion_id, orden_linea_id, cantidad) values (%L, (select l.id from public.compras_ordenes_lineas l where l.orden_id = %L and l.orden = 1), 1)',
+         v_r14, v_o8))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_recepciones_lineas (recepcion_id, orden_linea_id, producto_id, cantidad) values (%L, (select l.id from public.compras_ordenes_lineas l where l.orden_id = %L and l.orden = 1), %L, 1)',
+         v_r14, v_o5, v_pk))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_recepciones_lineas (recepcion_id, orden_linea_id, cantidad) values (%L, (select l.id from public.compras_ordenes_lineas l where l.orden_id = %L and l.orden = 1), 1)',
+         v_r14, v_o5));
+  v := v || case when exists (select 1 from public.compras_recepciones_lineas l where l.recepcion_id = v_r14 and l.producto_id = v_p1) then ' del pedido' else ' otro producto' end;
+  r := r || E'\n' || case when v = '42501 / 23514 compras_orden_no_recibe / 23514 compras_orden_no_recibe / entró / 23514 compras_linea_ajena / 42501 / entró del pedido' then 'OK      ' else 'FALLA   ' end || '24.14 recepción sin recibir_compras; contra borrador y por aprobar; válida; línea ajena; producto mandado; sin él → 42501 / 23514 compras_orden_no_recibe ×2 / entró / 23514 compras_linea_ajena / 42501 / entró con el producto de la línea de la orden · ' || v;
+
+  -- 24.15 Sin Existencias: recibir 4 de 10; 7 más (pasa de lo pedido); 6
+  v_caso := '24.15';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit', 'prueba-rls-com-rec']);
+  v_o15 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 100)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o15, 'emitir');
+  v_r15a := pg_temp.prueba_rls_com_recepcion(v_o15, jsonb_build_array(jsonb_build_object('n', 1, 'c', 4)));
+  v_r15x := pg_temp.prueba_rls_com_recepcion(v_o15, jsonb_build_array(jsonb_build_object('n', 1, 'c', 7)));
+  v_r15b := pg_temp.prueba_rls_com_recepcion(v_o15, jsonb_build_array(jsonb_build_object('n', 1, 'c', 6)));
+  v := pg_temp.prueba_rls_com_rec(v_jm, v_r15a, 'publicar');
+  v := v || coalesce((select case when k.numero is not null then ' con número' else ' sin número' end || ' ' || coalesce(k.mueve_existencias::text, 'nulo')
+                        from public.compras_recepciones k where k.id = v_r15a), '')
+       || coalesce((select ' ' || trim_scale(l.cantidad_recibida_base) || ' ' || o.estado
+                      from public.compras_ordenes_lineas l join public.compras_ordenes o on o.id = l.orden_id where l.orden_id = v_o15), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r15x, 'publicar') || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r15b, 'publicar');
+  v := v || coalesce((select ' ' || o.estado from public.compras_ordenes o where o.id = v_o15), '');
+  v_cuadre := pg_temp.prueba_rls_com_cuadre();
+  r := r || E'\n' || case when w = 'aprobada' and v = 'publicada con número false 4 recibida_parcial / 23514 compras_sobre_recepcion / publicada recibida' and v_cuadre = v_cero then 'OK      ' else 'FALLA   ' end || '24.15 sin Existencias: recibir 4 de 10; 7 más; 6 → publicada con número, sin mover existencias, recibido 4, recibida en parte / 23514 compras_sobre_recepcion / publicada, recibida · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 24.16 Orden de 3 cajas (factor 12): recibir 30 und; después 7 und
+  v_caso := '24.16';
+  v_o16 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pc, 'c', 3, 'u', 'caja', 'precio', 1200)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o16, 'emitir');
+  v_r16a := pg_temp.prueba_rls_com_recepcion(v_o16, jsonb_build_array(jsonb_build_object('n', 1, 'c', 30, 'u', 'und')));
+  v_r16b := pg_temp.prueba_rls_com_recepcion(v_o16, jsonb_build_array(jsonb_build_object('n', 1, 'c', 7, 'u', 'und')));
+  v := pg_temp.prueba_rls_com_rec(v_jm, v_r16a, 'publicar');
+  v := v || coalesce((select ' ' || o.estado || ' ' || trim_scale(l.cantidad_recibida_base)
+                        from public.compras_ordenes_lineas l join public.compras_ordenes o on o.id = l.orden_id where l.orden_id = v_o16), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r16b, 'publicar');
+  v_cuadre := pg_temp.prueba_rls_com_cuadre();
+  r := r || E'\n' || case when v = 'publicada recibida_parcial 30 / 23514 compras_sobre_recepcion' and v_cuadre = v_cero then 'OK      ' else 'FALLA   ' end || '24.16 3 cajas de 12: recibir 30 und; 7 und más → recibida en parte con 30 / 23514 compras_sobre_recepcion (37 > 36) · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 24.17 Anular la recepción de 6 de 24.15 sin motivo; con motivo; otra vez
+  v_caso := '24.17';
+  v := pg_temp.prueba_rls_com_rec(v_jm, v_r15b, 'anular')
+       || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r15b, 'anular', 'Prueba RLS anula');
+  v := v || coalesce((select ' ' || trim_scale(l.cantidad_recibida_base) || ' ' || o.estado
+                        from public.compras_ordenes_lineas l join public.compras_ordenes o on o.id = l.orden_id where l.orden_id = v_o15), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r15b, 'anular', 'Prueba RLS anula');
+  v_cuadre := pg_temp.prueba_rls_com_cuadre();
+  r := r || E'\n' || case when v = '22023 compras_motivo / anulada 4 recibida_parcial / 40001 estados_conflicto' and v_cuadre = v_cero then 'OK      ' else 'FALLA   ' end || '24.17 anular recepción sin motivo; con motivo; otra vez → 22023 / anulada, recibido 4, recibida en parte / 40001 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 24.18 Cerrar la orden de 24.15 (recibida en parte) sin motivo; con
+  -- motivo; publicar su recepción en borrador; anular la publicada
+  v_caso := '24.18';
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o15, 'cerrar')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o15, 'cerrar', 'Prueba RLS cierra')
+       || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r15x, 'publicar')
+       || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r15a, 'anular', 'Prueba RLS anula');
+  v_cuadre := pg_temp.prueba_rls_com_cuadre();
+  r := r || E'\n' || case when v = '22023 compras_motivo / cerrada / 23514 compras_orden_no_recibe / 23514 compras_orden_cerrada' and v_cuadre = v_cero then 'OK      ' else 'FALLA   ' end || '24.18 cerrar en parte sin motivo; con motivo; publicar contra la cerrada; anular su recepción → 22023 / cerrada / 23514 compras_orden_no_recibe / 23514 compras_orden_cerrada · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 24.19 Anular una orden aprobada con una recepción publicada (la de
+  -- 24.16, devuelta a aprobada como postgres por la marca de 09c: no se
+  -- llega por la API); una aprobada sin recepciones; una con fecha cerrada
+  v_caso := '24.19';
+  perform set_config('estados.transicion', 'compras_orden:' || v_o16 || ':aprobada', true);
+  update public.compras_ordenes set estado = 'aprobada' where id = v_o16;
+  perform set_config('estados.transicion', '', true);
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o16, 'anular', 'Prueba RLS anula la orden');
+  perform set_config('estados.transicion', 'compras_orden:' || v_o16 || ':recibida_parcial', true);
+  update public.compras_ordenes set estado = 'recibida_parcial' where id = v_o16;
+  perform set_config('estados.transicion', '', true);
+  v_o19 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o19, 'emitir');
+  v_o19b := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)), v_hoy - 20);
+  w := w || ' ' || pg_temp.prueba_rls_com_accion(v_jm, v_o19b, 'emitir');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o19, 'anular', 'Prueba RLS anula la orden');
+  insert into public.bloqueos (fecha, motivo) values (v_hoy - 10, 'Prueba RLS cierra para 24.19');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o19b, 'anular', 'Prueba RLS anula la orden');
+  insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre para la simulación');
+  r := r || E'\n' || case when w = 'aprobada aprobada' and v = '23514 compras_orden_con_recepciones / anulada / anulada' then 'OK      ' else 'FALLA   ' end || '24.19 anular aprobada con recepción publicada; sin recepciones; con fecha en un periodo cerrado → 23514 compras_orden_con_recepciones / anulada / anulada (sin fecha de bloqueo) · ' || w || ' / ' || v;
+
+  -- 24.28 Borrar un borrador de orden con líneas y uno de recepción con líneas
+  v_caso := '24.28';
+  v_o28 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10),
+                                                                        jsonb_build_object('p', v_p1, 'c', 2, 'precio', 10)));
+  v_r28 := pg_temp.prueba_rls_com_recepcion(v_o16, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1, 'u', 'und')));
+  v := pg_temp.prueba_rls_com_como(v_jm, format('delete from public.compras_ordenes where id = %L', v_o28));
+  v := v || ' ' || (select count(*) from public.compras_ordenes_lineas l where l.orden_id = v_o28);
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('delete from public.compras_recepciones where id = %L', v_r28));
+  v := v || ' ' || (select count(*) from public.compras_recepciones_lineas l where l.recepcion_id = v_r28);
+  r := r || E'\n' || case when v = '1 filas 0 / 1 filas 0' then 'OK      ' else 'FALLA   ' end || '24.28 borrar borrador de orden y de recepción con líneas → 1 fila sin líneas huérfanas ×2 · ' || v;
+
+  -- 24.34 Rol a demanda: borrador con un tercero sin rol; borrarlo; emitir otra
+  v_caso := '24.34';
+  v_o34 := pg_temp.prueba_rls_com_orden(v_jm, v_t2, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+  v := (select count(*) from public.terceros_roles x where x.tercero_id = v_t2 and x.rol = 'proveedor')::text;
+  w := pg_temp.prueba_rls_com_como(v_jm, format('delete from public.compras_ordenes where id = %L', v_o34));
+  v := v || ' / ' || (select count(*) from public.terceros_roles x where x.tercero_id = v_t2 and x.rol = 'proveedor');
+  v_o34 := pg_temp.prueba_rls_com_orden(v_jm, v_t2, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+  w := w || ' ' || pg_temp.prueba_rls_com_accion(v_jm, v_o34, 'emitir');
+  v := v || ' / ' || (select count(*) from public.terceros_roles x where x.tercero_id = v_t2 and x.rol = 'proveedor');
+  r := r || E'\n' || case when v = '0 / 0 / 1' then 'OK      ' else 'FALLA   ' end || '24.34 rol a demanda: borrador, borrado y emisión → sin rol / sin rol / rol proveedor · ' || v || ' (' || w || ')';
+
+  -- 24.35 Factor congelado: 3 cajas de 12 aprobadas; como postgres la caja
+  -- pasa a 24; recibir 3 cajas; 1 paquete; en otra orden, 6 und
+  v_caso := '24.35';
+  v_o35 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pc, 'c', 3, 'u', 'caja', 'precio', 1200)));
+  v_o35b := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pc, 'c', 1, 'u', 'caja', 'precio', 1200)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o35, 'emitir') || ' ' || pg_temp.prueba_rls_com_accion(v_jm, v_o35b, 'emitir');
+  update public.productos_conversiones set factor = 24 where producto_id = v_pc and unidad = 'caja';
+  v_r35 := pg_temp.prueba_rls_com_recepcion(v_o35, jsonb_build_array(jsonb_build_object('n', 1, 'c', 3, 'u', 'caja')));
+  v_r35b := pg_temp.prueba_rls_com_recepcion(v_o35, '[]'::jsonb);
+  v := coalesce((select trim_scale(l.factor) || ' ' || trim_scale(l.cantidad_base) from public.compras_recepciones_lineas l where l.recepcion_id = v_r35), 'sin línea')
+       || ' ' || pg_temp.prueba_rls_com_rec(v_jm, v_r35, 'publicar');
+  v := v || coalesce((select ' ' || o.estado from public.compras_ordenes o where o.id = v_o35), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(null, format(
+         'insert into public.compras_recepciones_lineas (recepcion_id, orden_linea_id, unidad, cantidad) values (%L, (select l.id from public.compras_ordenes_lineas l where l.orden_id = %L), ''paquete'', 1)',
+         v_r35b, v_o35));
+  v_r35c := pg_temp.prueba_rls_com_recepcion(v_o35b, jsonb_build_array(jsonb_build_object('n', 1, 'c', 6, 'u', 'und')));
+  v := v || ' / ' || coalesce((select trim_scale(l.factor) || ' ' || trim_scale(l.cantidad_base) from public.compras_recepciones_lineas l where l.recepcion_id = v_r35c), 'sin línea');
+  update public.productos_conversiones set factor = 12 where producto_id = v_pc and unidad = 'caja';
+  v_cuadre := pg_temp.prueba_rls_com_cuadre();
+  r := r || E'\n' || case when w = 'aprobada aprobada' and v = '12 36 publicada recibida / 23514 compras_unidad_recepcion / 1 6' and v_cuadre = v_cero then 'OK      ' else 'FALLA   ' end || '24.35 factor de la orden: 3 cajas con la caja a 24; 1 paquete; 6 und → factor 12 y 36, recibida / 23514 compras_unidad_recepcion / factor 1 y 6 · ' || v || ' · cuadre ' || v_cuadre;
+
+  -- 24.36 Versión: emitir con una huella vieja tras cambiar un precio;
+  -- aprobar con la huella de antes de devolver, editar y reemitir; aprobar
+  -- sin versión; con la vigente
+  v_caso := '24.36';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-apr']);
+  v_o36 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  v_h := pg_temp.prueba_rls_com_como(v_jm, format('select public.compras_orden_huella(%L)', v_o36));
+  w := pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes_lineas set precio_unitario = 12345.68 where orden_id = %L', v_o36));
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o36, 'emitir', null, v_h);
+  v := v || coalesce((select ' ' || o.estado from public.compras_ordenes o where o.id = v_o36), '');
+  perform pg_temp.prueba_rls_com_umbral('100000'::jsonb);
+  w := w || ' ' || pg_temp.prueba_rls_com_accion(v_jm, v_o36, 'emitir');
+  v_h := pg_temp.prueba_rls_com_como(v_ja, format('select public.compras_orden_huella(%L)', v_o36));
+  w := w || ' ' || pg_temp.prueba_rls_com_accion(v_ja, v_o36, 'devolver', 'Prueba RLS devuelve')
+       || ' ' || pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes set notas = ''Prueba RLS edita'' where id = %L', v_o36))
+       || ' ' || pg_temp.prueba_rls_com_accion(v_jm, v_o36, 'emitir');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o36, 'aprobar', null, v_h);
+  v := v || coalesce((select ' ' || o.estado from public.compras_ordenes o where o.id = v_o36), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o36, 'aprobar', null, 'nula')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o36, 'aprobar');
+  perform pg_temp.prueba_rls_com_umbral(null);
+  r := r || E'\n' || case when v = '40001 compras_version_cambio borrador / 40001 compras_version_cambio por_aprobar / 22023 compras_version / aprobada' then 'OK      ' else 'FALLA   ' end || '24.36 versión: emitir con huella vieja; aprobar con la de antes de devolver y reemitir; sin versión; vigente → 40001 compras_version_cambio ×2 sin cambiar / 22023 compras_version / aprobada · ' || v || ' (' || w || ')';
+
+  -- 24.37 Autoaprobación por edición, con dos aprobadores: a) la admin crea,
+  -- la miembro cambia un precio, la admin emite y la miembro aprueba; b) la
+  -- admin crea y emite sin que la miembro la toque
+  v_caso := '24.37';
+  perform pg_temp.prueba_rls_com_umbral('100000'::jsonb);
+  v_o37a := pg_temp.prueba_rls_com_orden(v_ja, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  w := pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes_lineas set precio_unitario = 12345.66 where orden_id = %L', v_o37a))
+       || ' ' || pg_temp.prueba_rls_com_accion(v_ja, v_o37a, 'emitir');
+  v := coalesce((select cardinality(o.autores)::text || ' ' || public.compras_aprobadores(o.autores)::text
+                   from public.compras_ordenes o where o.id = v_o37a), 'sin fila')
+       || ' ' || pg_temp.prueba_rls_com_accion(v_jm, v_o37a, 'aprobar');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') from public.compras_ordenes o where o.id = v_o37a), '');
+  v_o37b := pg_temp.prueba_rls_com_orden(v_ja, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  w := w || ' ' || pg_temp.prueba_rls_com_accion(v_ja, v_o37b, 'emitir');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o37b, 'aprobar')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o37b, 'aprobar');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') from public.compras_ordenes o where o.id = v_o37b), '');
+  r := r || E'\n' || case when v = '2 0 aprobada autoaprobada / 42501 compras_autoaprobacion / aprobada aprobador' then 'OK      ' else 'FALLA   ' end || '24.37 autoaprobación por edición: autores de a), aprobadores sin ellos, la miembro aprueba; en b) aprueba la admin autora y luego la miembro → 2 0 aprobada autoaprobada / 42501 compras_autoaprobacion / aprobada por aprobador · ' || v || ' (' || w || ')';
+
+  -- 24.38 Aprobadores reales: la miembro solo con aprobar_compras (sin
+  -- app_compras) no cuenta; la admin crea, emite y aprueba; la miembro
+  -- intenta aprobar otra
+  v_caso := '24.38';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-solo-apr']);
+  v_o38a := pg_temp.prueba_rls_com_orden(v_ja, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  v_o38b := pg_temp.prueba_rls_com_orden(v_ja, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 10, 'precio', 12345.67)));
+  w := pg_temp.prueba_rls_com_accion(v_ja, v_o38a, 'emitir') || ' ' || pg_temp.prueba_rls_com_accion(v_ja, v_o38b, 'emitir');
+  v := public.compras_aprobadores('{}')::text || ' / ' || pg_temp.prueba_rls_com_accion(v_ja, v_o38a, 'aprobar');
+  v := v || coalesce((select ' ' || coalesce(o.aprobacion, '-') from public.compras_ordenes o where o.id = v_o38a), '');
+  v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o38b, 'aprobar');
+  perform pg_temp.prueba_rls_com_umbral(null);
+  r := r || E'\n' || case when w = 'por_aprobar por_aprobar' and v = '1 / aprobada autoaprobada / 42501 compras_sin_permiso' then 'OK      ' else 'FALLA   ' end || '24.38 aprobadores reales: aprobar_compras sin app_compras no cuenta; la admin aprueba lo suyo; la miembro aprueba → 1 / aprobada autoaprobada / 42501 compras_sin_permiso · ' || w || ' / ' || v;
+
+  -- 24.41 Clase de la línea: una excluida y otra con IVA; cambiar la clase
+  -- en la orden emitida
+  v_caso := '24.41';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+  v_o41 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 1000, 'imp', 'iva_excluido'),
+                                                                        jsonb_build_object('p', v_p1, 'c', 1, 'precio', 1000)));
+  w := pg_temp.prueba_rls_com_accion(v_jm, v_o41, 'emitir');
+  v := coalesce((select string_agg(k.impuesto || ':' || k.base::numeric(20, 2) || ':' || k.valor::numeric(20, 2), ',' order by k.impuesto)
+                   from public.compras_ordenes_impuestos k where k.orden_id = v_o41), 'sin desglose');
+  v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes_lineas set impuesto = ''prueba_rls_com_iva'' where orden_id = %L', v_o41));
+  r := r || E'\n' || case when w = 'aprobada' and v = 'iva_excluido:1000.00:0.00,prueba_rls_com_iva:1000.00:190.00 / 0 filas' then 'OK      ' else 'FALLA   ' end || '24.41 clase por línea: desglose con la excluida y la de IVA; cambiar la clase emitida → las dos clases / 0 filas · ' || v;
+
+  -- 24.42 Decimales en la unidad base: unidad de factor 0,5 sobre und;
+  -- línea de 3 (1,5 und); de 4
+  v_caso := '24.42';
+  v_o42 := pg_temp.prueba_rls_com_orden(v_jm, v_t, '[]'::jsonb);
+  v_l := gen_random_uuid();
+  v := pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_ordenes_lineas (orden_id, producto_id, unidad, cantidad, precio_unitario) values (%L, %L, ''prueba_rls_com_media'', 3, 10)',
+         v_o42, v_ph))
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format(
+         'insert into public.compras_ordenes_lineas (id, orden_id, producto_id, unidad, cantidad, precio_unitario) values (%L, %L, %L, ''prueba_rls_com_media'', 4, 10)',
+         v_l, v_o42, v_ph));
+  v := v || coalesce((select ' ' || trim_scale(l.cantidad_base) from public.compras_ordenes_lineas l where l.id = v_l), ' sin fila');
+  r := r || E'\n' || case when v = '23514 compras_decimales_base / entró 2' then 'OK      ' else 'FALLA   ' end || '24.42 unidad de factor 0,5 sobre und: 3 (1,5 und); 4 → 23514 compras_decimales_base / entró con cantidad base 2 · ' || v;
+
+  -- 24.43 Comprobación 56 ante un desglose desalineado: como postgres,
+  -- impuestos y total de la orden de 24.6 suben un centavo
+  v_caso := '24.43';
+  update public.compras_ordenes set impuestos = impuestos + 0.01, total = total + 0.01 where id = v_o5;
+  select string_agg(coalesce(o.numero, o.id::text), ', ' order by o.numero) into v
+    from public.compras_ordenes o
+   where o.estado <> 'borrador'
+     and o.impuestos is distinct from (select coalesce(sum(k.valor), 0) from public.compras_ordenes_impuestos k where k.orden_id = o.id);
+  v := case when v is null then 'OK' else 'DIFIERE impuestos distinto de la suma del desglose: ' || v end;
+  select o.numero into v_num from public.compras_ordenes o where o.id = v_o5;
+  update public.compras_ordenes set impuestos = impuestos - 0.01, total = total - 0.01 where id = v_o5;
+  r := r || E'\n' || case when v = 'DIFIERE impuestos distinto de la suma del desglose: ' || v_num then 'OK      ' else 'FALLA   ' end || '24.43 comprobación 56 con impuestos y total un centavo arriba → DIFIERE con el número de la orden · ' || v;
+
+  -- 24.29 Módulo inactivo: la miembro con los cuatro permisos lee y emite
+  v_caso := '24.29';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-apr', 'prueba-rls-com-rec']);
+  update public.modulos_instalacion set activo = false where slug = 'compras';
+  v := pg_temp.prueba_rls_com_como(v_jm, 'select count(*) from public.compras_ordenes')
+       || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_e1, 'emitir');
+  update public.modulos_instalacion set activo = true where slug = 'compras';
+  r := r || E'\n' || case when v = '0 / 42501 compras_sin_permiso' then 'OK      ' else 'FALLA   ' end || '24.29 módulo inactivo: leer y emitir con los cuatro permisos → 0 filas / 42501 · ' || v;
+
+  -- Casos del puente con Existencias: 24b y 29b aplicados, Existencias activo
+  if not v_puente then
+    r := r || E'\nOMITIDO 24.20 a 24.27, 24.39 y 24.40 · puente con Existencias · falta 24-inventario.sql, 24b-inventario-externa.sql o 29b-compras-inventario.sql';
+  else
+    update public.modulos_instalacion set activo = true where slug = 'inventario';
+
+    -- 24.20 Recibir con Existencias: sin publicar_inventario; con él sin
+    -- app_inventario; sin bodega; con los dos, 3 cajas de 99 999,99
+    v_caso := '24.20';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+    v_o20 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pc, 'c', 3, 'u', 'caja', 'precio', 99999.99)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o20, 'emitir');
+    v_r20 := pg_temp.prueba_rls_com_recepcion(v_o20, jsonb_build_array(jsonb_build_object('n', 1, 'c', 3, 'u', 'caja')), v_b);
+    v_r20n := pg_temp.prueba_rls_com_recepcion(v_o20, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1, 'u', 'caja')));
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec']);
+    v := pg_temp.prueba_rls_com_rec(v_jm, v_r20, 'publicar');
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec', 'prueba-rls-com-pub']);
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r20, 'publicar');
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec', 'prueba-rls-com-inv']);
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r20n, 'publicar');
+    select count(*) into v_n from public.audit_log a
+     where a.action = 'estados.transicion' and a.entity_id in (v_r20::text, v_o20::text);
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r20, 'publicar');
+    select k.entrada_id into v_e from public.compras_recepciones k where k.id = v_r20;
+    v := v || coalesce((select ' ' || d.tipo || ' ' || d.origen || ' ' || d.creado_via || case when d.origen_id = v_r20 then ' propia' else ' ajena' end
+                               || ' ' || d.estado
+                          from public.inventario_documentos d where d.id = v_e), ' sin entrada')
+         || coalesce((select ' ' || trim_scale(sum(l.cantidad_base)) || ' ' || trim_scale(min(c.costo_unitario))
+                        from public.inventario_lineas l join public.inventario_lineas_costos c on c.linea_id = l.id where l.documento_id = v_e), '')
+         || coalesce((select ' ' || trim_scale(sum(x.valor))
+                        from public.inventario_movimientos m join public.inventario_movimientos_valor x on x.movimiento_id = m.id
+                       where m.documento_id = v_e), '')
+         || ' ' || ((select count(*) from public.audit_log a
+                      where a.action = 'estados.transicion' and a.entity_id in (v_r20::text, v_o20::text, v_e::text)) - v_n);
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when w = 'aprobada' and v = '42501 compras_sin_permiso_existencias / 42501 compras_sin_permiso_existencias / 23514 compras_sin_bodega / publicada entrada compras regla propia publicado 36 8333.3325 299999.97 3' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.20 recibir con Existencias: sin publicar_inventario; sin app_inventario; sin bodega; con los dos, 3 cajas de 99 999,99 → 42501 compras_sin_permiso_existencias ×2 / 23514 compras_sin_bodega / entrada EN de compras por regla, 36 und a 8 333,3325, valor 299 999,97 y tres transiciones · ' || v || ' · cuadre ' || v_cuadre;
+
+    -- 24.25 Desactivar Existencias con la recepción de 24.20 publicada;
+    -- anularla (es la primera parte de 24.23) y desactivar; reactivar
+    v_caso := '24.25';
+    perform set_config('request.jwt.claims', '', true);
+    begin
+      update public.modulos_instalacion set activo = false where slug = 'inventario';
+      v := 'desactivó';
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint;
+      v := rtrim(sqlstate || ' ' || coalesce(w, ''));
+    end;
+    v := v || coalesce((select case when m.activo then ' activo' else ' inactivo' end from public.modulos_instalacion m where m.slug = 'inventario'), '');
+    v_23a := pg_temp.prueba_rls_com_rec(v_jm, v_r20, 'anular', 'Prueba RLS anula la recepción');
+    v_23a := v_23a || coalesce((select ' ' || trim_scale(l.cantidad_recibida_base) || ' ' || o.estado
+                                  from public.compras_ordenes_lineas l join public.compras_ordenes o on o.id = l.orden_id where l.orden_id = v_o20), '')
+             || coalesce((select ' ' || d.estado from public.inventario_documentos d where d.id = v_e), '');
+    begin
+      update public.modulos_instalacion set activo = false where slug = 'inventario';
+      v := v || ' / desactivó';
+    exception when others then
+      get stacked diagnostics w = pg_exception_hint;
+      v := v || ' / ' || rtrim(sqlstate || ' ' || coalesce(w, ''));
+    end;
+    update public.modulos_instalacion set activo = true where slug = 'inventario';
+    v := v || coalesce((select case when m.activo then ' / activo' else ' / inactivo' end from public.modulos_instalacion m where m.slug = 'inventario'), '');
+    r := r || E'\n' || case when v = '23514 compras_existencias_vinculadas activo / desactivó / activo' then 'OK      ' else 'FALLA   ' end || '24.25 desactivar Existencias con una recepción que lo movió; anularla y desactivar; reactivar → 23514 compras_existencias_vinculadas y sigue activo / desactivó / activo · ' || v;
+
+    -- 24.21 Recepción con un bien y un servicio; recepción solo del servicio
+    v_caso := '24.21';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit', 'prueba-rls-com-rec', 'prueba-rls-com-inv']);
+    v_o21 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 2, 'precio', 10),
+                                                                          jsonb_build_object('p', v_pv, 'c', 2, 'precio', 50)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o21, 'emitir');
+    v_r21a := pg_temp.prueba_rls_com_recepcion(v_o21, jsonb_build_array(jsonb_build_object('n', 1, 'c', 2), jsonb_build_object('n', 2, 'c', 1)), v_b);
+    v_r21b := pg_temp.prueba_rls_com_recepcion(v_o21, jsonb_build_array(jsonb_build_object('n', 2, 'c', 1)), v_b);
+    v := pg_temp.prueba_rls_com_rec(v_jm, v_r21a, 'publicar');
+    v := v || ' ' || (select count(*) from public.inventario_lineas l
+                       where l.documento_id = (select k.entrada_id from public.compras_recepciones k where k.id = v_r21a));
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r21b, 'publicar');
+    v := v || coalesce((select case when k.mueve_existencias then ' mueve' else ' no mueve' end || case when k.entrada_id is null then ' sin entrada' else ' con entrada' end
+                          from public.compras_recepciones k where k.id = v_r21b), '');
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when w = 'aprobada' and v = 'publicada 1 / publicada no mueve sin entrada' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.21 bien y servicio; solo servicio → la entrada lleva solo el bien / sin entrada ni movimiento · ' || v || ' · cuadre ' || v_cuadre;
+
+    -- 24.22 Lote: sin lote; con «l-7» y vencimiento; serie en dos líneas de 1
+    v_caso := '24.22';
+    v_o22 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_pl, 'c', 5, 'precio', 10),
+                                                                          jsonb_build_object('p', v_ps, 'c', 2, 'precio', 100)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o22, 'emitir');
+    v_r22a := pg_temp.prueba_rls_com_recepcion(v_o22, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1)), v_b);
+    v_r22b := pg_temp.prueba_rls_com_recepcion(v_o22, jsonb_build_array(jsonb_build_object('n', 1, 'c', 2, 'lote', 'l-7', 'vence', v_hoy + 30)), v_b);
+    v_r22c := pg_temp.prueba_rls_com_recepcion(v_o22, jsonb_build_array(jsonb_build_object('n', 2, 'c', 1, 'lote', 's-1'),
+                                                                         jsonb_build_object('n', 2, 'c', 1, 'lote', 's-2')), v_b);
+    v := pg_temp.prueba_rls_com_rec(v_jm, v_r22a, 'publicar');
+    v := v || ' ' || (select trim_scale(sum(l.cantidad_recibida_base)) from public.compras_ordenes_lineas l where l.orden_id = v_o22);
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r22b, 'publicar');
+    v := v || coalesce((select ' ' || lo.codigo from public.inventario_lotes lo where lo.producto_id = v_pl and lo.codigo = 'L-7'), ' sin lote');
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r22c, 'publicar');
+    v := v || ' ' || (select count(*) from public.inventario_lotes lo where lo.producto_id = v_ps and lo.codigo in ('S-1', 'S-2'));
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when w = 'aprobada' and v = '23514 inventario_lote_requerido 0 / publicada L-7 / publicada 2' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.22 lote que falta; lote l-7 con vencimiento; serie en dos líneas → 23514 inventario_lote_requerido sin cambio en Compras / lote L-7 / dos series · ' || v || ' · cuadre ' || v_cuadre;
+
+    -- 24.23 Anular la recepción de 24.20 sin salidas (en 24.25); publicar
+    -- otra, sacar la mercancía con una salida de Existencias y anularla
+    v_caso := '24.23';
+    v_o23 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 5, 'precio', 10)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o23, 'emitir');
+    v_r23 := pg_temp.prueba_rls_com_recepcion(v_o23, jsonb_build_array(jsonb_build_object('n', 1, 'c', 5)), v_b);
+    v := pg_temp.prueba_rls_com_rec(v_jm, v_r23, 'publicar');
+    insert into public.inventario_documentos (tipo, bodega_id) values ('salida', v_b) returning id into v_d;
+    insert into public.inventario_lineas (documento_id, orden, producto_id, cantidad) values (v_d, 1, v_p1, 5);
+    v := v || ' ' || pg_temp.prueba_rls_com_como(v_jm, format('select ''salió'' from public.inventario_publicar(%L)', v_d));
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r23, 'anular', 'Prueba RLS anula la recepción');
+    v := v || coalesce((select ' ' || k.estado from public.compras_recepciones k where k.id = v_r23), '');
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when v_23a = 'anulada 0 aprobada anulado' and v = 'publicada salió / 23514 inventario_sin_existencias publicada' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.23 anular la de 24.20 sin salidas; otra con su mercancía ya fuera → reverso, recibido 0, aprobada, entrada anulada / 23514 inventario_sin_existencias y sigue publicada · ' || v_23a || ' / ' || v || ' · cuadre ' || v_cuadre;
+
+    -- 24.24 Guarda de la entrada externa, como la miembro con app_inventario
+    -- y publicar_inventario: a) inventario_anular; b) con una variable de
+    -- sesión; c) las dos externas directas; d) con una homónima fuera de
+    -- public, por Compras; e) sin ella
+    v_caso := '24.24';
+    select k.entrada_id into v_e from public.compras_recepciones k where k.id = v_r21a;
+    v := 'a ' || pg_temp.prueba_rls_com_como(v_jm, format('select ''anuló'' from public.inventario_anular(%L, ''Prueba RLS anula'')', v_e));
+    w := pg_temp.prueba_rls_com_como(v_jm, format('select set_config(''inventario.anular_externa'', %L, true)', v_e));
+    v := v || ' / b ' || pg_temp.prueba_rls_com_como(v_jm, format('select ''anuló'' from public.inventario_anular(%L, ''Prueba RLS anula'')', v_e));
+    v := v || coalesce((select ' ' || d.estado from public.inventario_documentos d where d.id = v_e), '');
+    v := v || ' / c ' || pg_temp.prueba_rls_com_como(v_jm, format(
+           'select public.inventario_entrada_externa(''compras'', %L, %L, %L, ''[]''::jsonb)', gen_random_uuid(), v_b, v_hoy))
+         || ' ' || pg_temp.prueba_rls_com_como(v_jm, format(
+           'select ''anuló'' from public.inventario_anular_externa(''compras'', %L, ''Prueba RLS anula'')', v_r21a));
+    execute 'create schema prueba_rls_com';
+    execute 'create function prueba_rls_com.inventario_anular_externa(text, uuid, text) returns void language sql as $g$ select $g$';
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      perform public.compras_recepcion_cambiar(v_r21a, 'anular', 'Prueba RLS anula');
+      w := 'anuló';
+    exception when others then
+      get stacked diagnostics v_x = message_text, w = pg_exception_hint;
+      w := rtrim(sqlstate || ' ' || coalesce(w, '')) || case when position('sin paso' in v_x) > 0 then ' sin paso' else ' con paso' end;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    v := v || ' / d ' || w || coalesce((select ' ' || k.estado from public.compras_recepciones k where k.id = v_r21a), '');
+    execute 'drop function prueba_rls_com.inventario_anular_externa(text, uuid, text)';
+    execute 'drop schema prueba_rls_com';
+    v := v || ' / e ' || pg_temp.prueba_rls_com_rec(v_jm, v_r21a, 'anular', 'Prueba RLS anula');
+    v := v || coalesce((select ' ' || d.estado from public.inventario_documentos d where d.id = v_e), '');
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when v = 'a 42501 inventario_origen_externo / b 42501 inventario_origen_externo publicado / c 42501 42501 / d 42501 inventario_origen_externo sin paso publicada / e anulada anulado' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.24 guarda de la entrada externa: inventario_anular; con set_config; externas directas; homónima fuera de public; sin ella → 42501 inventario_origen_externo / el mismo y sigue publicado / sin privilegio ×2 / 42501 sin paso y sigue publicada / anulada con reverso · ' || v || ' · cuadre ' || v_cuadre;
+
+    -- 24.26 Sin la llave de la bodega (drop en una subtransacción que se
+    -- deshace): publicar
+    v_caso := '24.26';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit', 'prueba-rls-com-rec', 'prueba-rls-com-inv']);
+    v_o26 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o26, 'emitir');
+    v_r26 := pg_temp.prueba_rls_com_recepcion(v_o26, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1)), v_b);
+    begin
+      alter table public.compras_recepciones drop constraint compras_recepciones_bodega_id_fkey;
+      v := pg_temp.prueba_rls_com_rec(v_jm, v_r26, 'publicar');
+      raise exception 'deshacer' using errcode = 'PPSIM';
+    exception
+      when sqlstate 'PPSIM' then null;
+      when others then v := 'preparación ' || sqlstate || ' ' || sqlerrm;
+    end;
+    r := r || E'\n' || case when v = '55000 compras_puente_pendiente' then 'OK      ' else 'FALLA   ' end || '24.26 sin la llave del puente: publicar → 55000 compras_puente_pendiente · ' || v;
+
+    -- 24.39 bodega_id sin puente (en una subtransacción que se deshace):
+    -- bodega inventada; sin bodega; con la llave restaurada, una interna
+    v_caso := '24.39';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec']);
+    v_r39 := gen_random_uuid();
+    begin
+      alter table public.compras_recepciones drop constraint compras_recepciones_bodega_id_fkey;
+      v := pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_recepciones (orden_id, bodega_id) values (%L, %L)', v_o26, gen_random_uuid()))
+           || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('insert into public.compras_recepciones (id, orden_id) values (%L, %L)', v_r39, v_o26));
+      alter table public.compras_recepciones add constraint compras_recepciones_bodega_id_fkey
+        foreign key (bodega_id) references public.inventario_bodegas (id) on delete restrict;
+      v := v || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_recepciones set bodega_id = %L where id = %L', v_b, v_r39));
+      raise exception 'deshacer' using errcode = 'PPSIM';
+    exception
+      when sqlstate 'PPSIM' then null;
+      when others then v := 'preparación ' || sqlstate || ' ' || sqlerrm;
+    end;
+    r := r || E'\n' || case when v = '23514 compras_bodega_sin_puente / entró / 1 filas' then 'OK      ' else 'FALLA   ' end || '24.39 sin la llave del puente: bodega inventada; sin bodega; con la llave, una interna → 23514 compras_bodega_sin_puente / entró / 1 fila · ' || v;
+
+    -- 24.27 Idempotencia de la entrada externa por la ruta autorizada: una
+    -- definer de prueba creada en la transacción que la llama; dos veces
+    -- con el mismo origen; después, la miembro sin app_inventario publica
+    v_caso := '24.27';
+    execute format('create function public.prueba_rls_com_entrada(p_id uuid) returns uuid language sql security definer set search_path = public, pg_temp as $g$ select public.inventario_entrada_externa(''compras'', p_id, %L::uuid, %L::date, %L::jsonb, ''Prueba RLS'') $g$',
+                   v_b, v_hoy, jsonb_build_array(jsonb_build_object('producto_id', v_p1, 'unidad', 'und', 'cantidad', 1, 'costo_unitario', 10))::text);
+    execute 'revoke execute on function public.prueba_rls_com_entrada(uuid) from public, anon';
+    execute 'grant execute on function public.prueba_rls_com_entrada(uuid) to authenticated';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-inv']);
+    v := pg_temp.prueba_rls_com_como(v_jm, format('select public.prueba_rls_com_entrada(%L)::text', v_ext));
+    w := pg_temp.prueba_rls_com_como(v_jm, format('select public.prueba_rls_com_entrada(%L)::text', v_ext));
+    v := case when v = w and v ~ '^[0-9a-f-]{36}$' then 'mismo' else 'distinto ' || v || ' ' || w end
+         || ' ' || (select count(*) from public.inventario_documentos d where d.origen = 'compras' and d.origen_id = v_ext)
+         || ' ' || (select count(*) from public.audit_log a
+                     where a.action = 'estados.transicion' and a.user_id = v_miembro
+                       and a.entity_id = (select d.id::text from public.inventario_documentos d where d.origen = 'compras' and d.origen_id = v_ext));
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+    v_o27 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o27, 'emitir');
+    v_r27 := pg_temp.prueba_rls_com_recepcion(v_o27, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1)), v_b);
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec', 'prueba-rls-com-pub']);
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r27, 'publicar');
+    r := r || E'\n' || case when v = 'mismo 1 1 / 42501 compras_sin_permiso_existencias' then 'OK      ' else 'FALLA   ' end || '24.27 idempotencia por una definer de prueba: dos llamadas con el mismo origen; sin app_inventario publica → el mismo id, un documento y una transición del miembro / 42501 compras_sin_permiso_existencias · ' || v;
+
+    -- 24.40 Moneda al recibir: orden emitida en la moneda base; como
+    -- postgres la moneda base cambia; publicar con Existencias
+    v_caso := '24.40';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+    v_o40 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o40, 'emitir');
+    v_r40 := pg_temp.prueba_rls_com_recepcion(v_o40, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1)), v_b);
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec', 'prueba-rls-com-inv']);
+    update public.instalacion set moneda_base = v_otra where id = 1;
+    v := pg_temp.prueba_rls_com_rec(v_jm, v_r40, 'publicar');
+    update public.instalacion set moneda_base = v_moneda where id = 1;
+    v := v || coalesce((select ' ' || k.estado from public.compras_recepciones k where k.id = v_r40), '');
+    r := r || E'\n' || case when w = 'aprobada' and v = '23514 compras_moneda borrador' then 'OK      ' else 'FALLA   ' end || '24.40 moneda base cambiada después de emitir: publicar con Existencias → 23514 compras_moneda y sigue en borrador · ' || v;
+  end if;
+
+  -- 24.32 Tope: emitir una orden de 500 líneas; publicar una recepción de
+  -- 500 líneas (con Existencias si el puente está), como authenticated
+  v_caso := '24.32';
+  perform set_config('request.jwt.claims', '', true);
+  update public.modulos_instalacion set activo = v_puente where slug = 'inventario';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit', 'prueba-rls-com-rec', 'prueba-rls-com-inv']);
+  -- La orden y la recepción se preparan como postgres, cada una en su
+  -- subbloque: la recepción solo entra si la emisión salió, y un error de
+  -- preparación queda en la línea del caso
+  w := '';
+  begin
+    insert into public.compras_ordenes (id, tercero_id) values (v_o32, v_t);
+    insert into public.compras_ordenes_lineas (orden_id, orden, producto_id, cantidad, precio_unitario)
+    select v_o32, g, v_p1, 1, 1 from generate_series(1, 500) g;
+  exception when others then
+    get stacked diagnostics v_x = pg_exception_hint;
+    w := ' (orden no preparada: ' || rtrim(sqlstate || ' ' || coalesce(v_x, '')) || ')';
+  end;
+  select coalesce((select substr(o, char_length('statement_timeout=') + 1)
+                     from pg_catalog.pg_roles x, unnest(x.rolconfig) o
+                    where x.rolname = 'authenticated' and o like 'statement_timeout=%'), 'sin tope')
+    into v_tope;
+  v_t0 := clock_timestamp();
+  v := pg_temp.prueba_rls_com_accion(v_jm, v_o32, 'emitir');
+  v_ms := (extract(epoch from clock_timestamp() - v_t0) * 1000)::int;
+  begin
+    insert into public.compras_recepciones (id, orden_id, bodega_id) values (v_r32, v_o32, case when v_puente then v_b end);
+    insert into public.compras_recepciones_lineas (recepcion_id, orden_linea_id, orden, cantidad)
+    select v_r32, l.id, l.orden, 1 from public.compras_ordenes_lineas l where l.orden_id = v_o32;
+  exception when others then
+    get stacked diagnostics v_x = pg_exception_hint;
+    w := w || ' (recepción no preparada: ' || rtrim(sqlstate || ' ' || coalesce(v_x, '')) || ')';
+  end;
+  v_t0 := clock_timestamp();
+  v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r32, 'publicar');
+  v_ms2 := (extract(epoch from clock_timestamp() - v_t0) * 1000)::int;
+  v := v || coalesce((select ' ' || coalesce(k.mueve_existencias::text, 'nulo') from public.compras_recepciones k where k.id = v_r32), '');
+  v_cuadre := pg_temp.prueba_rls_com_cuadre();
+  r := r || E'\n' || case when w = '' and v = 'aprobada / publicada ' || v_puente::text and v_ms < 4000 and v_ms2 < 6000
+                               and v_cuadre = v_cero then 'OK      ' else 'FALLA   ' end || '24.32 tope de 500 líneas: emitir en menos de 4 s; publicar en menos de 6 s (con Existencias: ' || v_puente::text || ') → aprobada / publicada · ' || v || w || ' en ' || v_ms || ' y ' || v_ms2 || ' ms (statement_timeout de authenticated: ' || v_tope || ') · cuadre ' || v_cuadre;
+
+  -- 24.33 Freno de la auditoría (02b): con el tope de 300 lleno, emitir y
+  -- publicar dejan sus transiciones
+  v_caso := '24.33';
+  if to_regprocedure('public.audit_log_freno()') is null then
+    r := r || E'\nOMITIDO 24.33 freno de la auditoría · falta 02b-auditoria-freno.sql';
+  else
+    delete from public.api_rate_limits where clave = 'audit:' || v_miembro::text;
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      for i in 1..300 loop
+        insert into public.audit_log (user_id, action) values (v_miembro, 'prueba.freno.compras');
+      end loop;
+      v := 'lleno';
+    exception when others then v := sqlstate;
+    end;
+    reset role;
+    v := v || ' ' || pg_temp.prueba_rls_com_como(v_jm, format(
+                       'insert into public.audit_log (user_id, action) values (%L, ''prueba.freno.compras'')', v_miembro));
+    select count(*) into v_n from public.audit_log a where a.user_id = v_miembro and a.action = 'estados.transicion';
+    v_o33 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 1, 'precio', 10)));
+    v := v || ' / ' || pg_temp.prueba_rls_com_accion(v_jm, v_o33, 'emitir');
+    v_r33 := pg_temp.prueba_rls_com_recepcion(v_o33, jsonb_build_array(jsonb_build_object('n', 1, 'c', 1)), case when v_puente then v_b end);
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r33, 'publicar');
+    v := v || ' / ' || ((select count(*) from public.audit_log a where a.user_id = v_miembro and a.action = 'estados.transicion') - v_n);
+    r := r || E'\n' || case when v = 'lleno 42501 auditoria_limite / aprobada / publicada / ' || case when v_puente then '4' else '3' end then 'OK      ' else 'FALLA   ' end || '24.33 tope de auditoría lleno: la 301, emitir y publicar → 42501 auditoria_limite / aprobada / publicada / sus transiciones · ' || v;
+  end if;
+
+  -- 24.30 anon: las cinco tablas y las funciones de la API
+  v_caso := '24.30';
+  v_n := 0;
+  perform set_config('request.jwt.claims', '', true);
+  set local role anon;
+  foreach v_x in array array['compras_ordenes', 'compras_ordenes_lineas', 'compras_ordenes_impuestos', 'compras_recepciones',
+                             'compras_recepciones_lineas'] loop
+    begin
+      execute format('select count(*) from public.%I', v_x) into v_m;
+      v_n := v_n + 1;
+    exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+    end;
+  end loop;
+  foreach v_x in array array[format('select public.compras_orden_cambiar(%L, ''emitir'', ''x'')', v_e1),
+                             format('select public.compras_recepcion_cambiar(%L, ''publicar'')', v_r14),
+                             format('select count(*) from public.compras_orden_desglose(%L)', v_o5),
+                             format('select public.compras_orden_huella(%L)', v_o5),
+                             'select count(*) from public.compras_ordenes_buscar()',
+                             format('select count(*) from public.compras_pendiente(%L)', v_o5)] loop
+    begin
+      execute v_x;
+      v_n := v_n + 1;
+    exception when sqlstate '42501' then null; when others then v_n := v_n + 1;
+    end;
+  end loop;
+  reset role;
+  r := r || E'\n' || case when v_n = 0 then 'OK      ' else 'FALLA   ' end || '24.30 anon lee las cinco tablas y ejecuta las seis funciones de la API → 0 sin 42501 · ' || v_n;
+
+  -- 24.31 Privilegios efectivos de cada función compras_% y de las tres de
+  -- 24b: sin PUBLIC; las de la API por authenticated y no por anon; las
+  -- demás por ninguno de anon, authenticated y service_role
+  v_caso := '24.31';
+  select string_agg(p.proname, ', ' order by p.proname) into v
+    from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public'
+     and (p.proname like 'compras\_%' or p.proname in ('inventario_entrada_externa', 'inventario_anular_externa', 'inventario_externa_guardia'))
+     and (exists (select 1 from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                   where a.grantee = 0 and a.privilege_type = 'EXECUTE')
+          or has_function_privilege('anon', p.oid, 'execute')
+          or (p.proname in ('compras_orden_cambiar', 'compras_recepcion_cambiar', 'compras_orden_desglose', 'compras_orden_huella',
+                            'compras_ordenes_buscar', 'compras_pendiente')
+              and not has_function_privilege('authenticated', p.oid, 'execute'))
+          or (p.proname not in ('compras_orden_cambiar', 'compras_recepcion_cambiar', 'compras_orden_desglose', 'compras_orden_huella',
+                                'compras_ordenes_buscar', 'compras_pendiente')
+              and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))));
+  r := r || E'\n' || case when v is null then 'OK      ' else 'FALLA   ' end || '24.31 privilegios de cada función de Compras y de 24b → cada una con exactamente los roles previstos · ' || coalesce(v, 'todas');
+
+  -- 24.2 Con app_compras: lee las cinco tablas, no crea ni cambia
+  v_caso := '24.2';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-ver']);
+  v_n := 0;
+  foreach v_x in array array['compras_ordenes', 'compras_ordenes_lineas', 'compras_ordenes_impuestos', 'compras_recepciones',
+                             'compras_recepciones_lineas'] loop
+    if pg_temp.prueba_rls_com_como(v_jm, format('select count(*) from public.%I', v_x)) ~ '^[1-9][0-9]*$' then
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  v := 'lee ×' || v_n
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, 'insert into public.compras_ordenes (fecha) values (null)')
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('update public.compras_ordenes set referencia = ''Prueba'' where id = %L', v_e1));
+  r := r || E'\n' || case when v = 'lee ×5 / 42501 / 0 filas' then 'OK      ' else 'FALLA   ' end || '24.2  con app_compras: lee las cinco tablas, inserta una orden y cambia una referencia → lee ×5 / 42501 / 0 filas · ' || v;
+
+  -- 24.1 Solo miembro (sin roles de prueba), con el módulo activo y filas en
+  -- todo: no lee, no crea y no llama las dos funciones
+  v_caso := '24.1';
+  perform pg_temp.prueba_rls_com_rol(v_miembro, null);
+  v_n := 0;
+  foreach v_x in array array['compras_ordenes', 'compras_ordenes_lineas', 'compras_ordenes_impuestos', 'compras_recepciones',
+                             'compras_recepciones_lineas'] loop
+    w := pg_temp.prueba_rls_com_como(v_jm, format('select count(*) from public.%I', v_x));
+    v_n := v_n + case when w ~ '^[0-9]+$' then w::int else 1000 end;
+  end loop;
+  v := v_n || ' filas / ' || pg_temp.prueba_rls_com_como(v_jm, 'insert into public.compras_ordenes (fecha) values (null)')
+       || ' / ' || pg_temp.prueba_rls_com_como(v_jm, format('select public.compras_orden_cambiar(%L, ''emitir'', ''x'')', v_e1))
+       || ' ' || pg_temp.prueba_rls_com_como(v_jm, format('select public.compras_recepcion_cambiar(%L, ''publicar'')', v_r14));
+  r := r || E'\n' || case when v = '0 filas / 42501 / 42501 compras_sin_permiso 42501 compras_sin_permiso' then 'OK      ' else 'FALLA   ' end || '24.1  solo miembro: lee las cinco tablas, inserta una orden y llama las dos funciones → 0 filas / 42501 / 42501 ×2 · ' || v;
+
+  perform pg_temp.prueba_rls_com_rol(v_miembro, null);
+  exception when others then
+    get stacked diagnostics v_x = message_text, w = pg_exception_context;
+    r := r || E'\nFALLA   ' || rpad(v_caso, 6) || 'error sin capturar; la sección 24 se corta aquí y los casos que siguen no corren · '
+         || sqlstate || ' ' || v_x || ' · ' || replace(w, E'\n', ' ← ');
+  end;
   perform set_config('request.jwt.claims', '', true);
   perform set_config('rls.res', current_setting('rls.res') || r, true);
 end $$;

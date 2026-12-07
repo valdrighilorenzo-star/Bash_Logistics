@@ -372,14 +372,14 @@ describe('aplicar.mjs: --verificar', () => {
     expect(estados([{ slug: 'nucleo', activo: true, limites: { miembros: 10 } }])).toEqual(['OK', 'OK', 'OK'])
     const malas = comprobarModulos([
       { slug: 'nucleo', activo: true, limites: { miembros: 10, cupo: 3 } },
-      { slug: 'compras', activo: false, limites: {} },
+      { slug: 'ventas', activo: false, limites: {} },
       { slug: 'otro', activo: true, limites: {} },
       { slug: 'cotizador', activo: true, limites: {} },
       { slug: 'ia', activo: true, limites: { ia_dia_equipo: -1 } },
     ])
     // cotizador es planeado hasta portar su esquema (PP-DEC-21): cuenta como fuera del registro
     expect(malas.map((x) => x.estado)).toEqual(['DIFIERE', 'DIFIERE', 'OK'])
-    expect(malas[0].detalle).toBe('compras; otro; cotizador')
+    expect(malas[0].detalle).toBe('ventas; otro; cotizador')
     expect(malas[1].detalle).toMatch(/cupo/)
     expect(malas[1].detalle).toMatch(/ia_dia_equipo/)
     // Hoy ningún módulo disponible tiene dependencias duras: la comprobación 11 se

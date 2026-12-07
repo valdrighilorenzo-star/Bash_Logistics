@@ -7,6 +7,8 @@ import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useInstalacion } from '../../../context/InstalacionContext'
+import { puedeVerModulo } from '../../../lib/modulos'
 import { leerPersonas, type Persona } from '../../productos/lib/datos'
 import { esUuid } from '../../productos/lib/filtros'
 import { leerDecimal } from '../../productos/lib/numeros'
@@ -74,6 +76,8 @@ type VistaProps = {
   puedeEditar: boolean
   puedePublicar: boolean
   verCostos: boolean
+  // Ve Compras: un documento nacido de una recepción enlaza a ella
+  verCompras?: boolean
   aviso?: string | null
   // Códigos de producto que causaron el último error
   senalados?: string[]
@@ -174,10 +178,15 @@ export function DocumentoVista(p: VistaProps) {
             Publicar
           </button>
         )}
-        {d.estado === 'publicado' && p.puedePublicar && (
+        {d.estado === 'publicado' && p.puedePublicar && d.origen === 'manual' && (
           <button type="button" className="btn-ghost btn-danger" disabled={p.ocupado} onClick={p.alAnular}>
             Anular
           </button>
+        )}
+        {d.origen === 'compras' && d.origen_id && p.verCompras && (
+          <Link to={`/compras/recepciones/${d.origen_id}`} className="btn-ghost">
+            Ver recepción
+          </Link>
         )}
       </CabeceraPagina>
 
@@ -392,13 +401,15 @@ type Abierto = { tipo: 'editar' | 'publicar' | 'anular' } | { tipo: 'linea'; lin
 
 export default function DocumentoPagina() {
   const { id = '' } = useParams<{ id: string }>()
-  const { hasPerm } = useAuth()
+  const { hasPerm, profile } = useAuth()
+  const { activos } = useInstalacion()
   const avisar = useAvisos()
   const navigate = useNavigate()
   const hoy = useHoy()
   const puedeEditar = hasPerm('edit_inventario')
   const puedePublicar = hasPerm('publicar_inventario')
   const verCostos = hasPerm('ver_costos')
+  const verCompras = puedeVerModulo('compras', profile?.roles ?? null, profile?.permissions ?? null, activos)
   const { bodegas, cargadas } = useBodegas()
   const { catalogos, moneda } = useCatalogos()
   const [documento, setDocumento] = useState<Documento | null>(null)
@@ -543,6 +554,7 @@ export default function DocumentoPagina() {
         puedeEditar={puedeEditar}
         puedePublicar={puedePublicar}
         verCostos={verCostos}
+        verCompras={verCompras}
         aviso={aviso}
         senalados={senalados}
         ocupado={ocupado}

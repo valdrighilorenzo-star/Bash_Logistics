@@ -36,6 +36,10 @@ export type Documento = {
   anulado_en: string | null
   anulado_por: string | null
   anulacion_motivo: string | null
+  // manual, o el módulo que lo creó por la interfaz externa (24b); el de
+  // otro módulo solo se anula desde ese módulo
+  origen: 'manual' | 'compras' | 'ventas'
+  origen_id: string | null
   updated_at: string
 }
 

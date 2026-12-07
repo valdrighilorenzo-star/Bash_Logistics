@@ -91,7 +91,7 @@ describe('ensayar.mjs: opciones', () => {
     expect(validarSimulados(['inexistente'], carpeta).errores).toEqual(['módulo desconocido: inexistente'])
     expect(validarSimulados(['nucleo'], carpeta).errores[0]).toMatch(/núcleo/)
     expect(validarSimulados(['calendario'], carpeta).errores[0]).toMatch(/falta supabase\/esquema\/10-calendario\.sql/)
-    expect(validarSimulados(['compras'], carpeta).errores[0]).toMatch(/planeado sin archivo/)
+    expect(validarSimulados(['ventas'], carpeta).errores[0]).toMatch(/planeado sin archivo/)
     // Productos ya es disponible; cotizador sigue planeado: con su archivo en la carpeta, se simula con aviso
     expect(validarSimulados(['productos'], carpeta)).toEqual({ errores: [], avisos: [] })
     writeFileSync(join(carpeta, '23-cotizador.sql'), 'select 23;\n')
