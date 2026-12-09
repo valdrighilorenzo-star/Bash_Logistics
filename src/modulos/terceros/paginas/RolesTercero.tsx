@@ -3,6 +3,7 @@ import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { leerRoles, quitarRol, traducirError } from '../lib/datos'
 import { nombreRol, ROLES, type Rol } from '../lib/tipos'
 import { textoMoneda, textoPlazo } from '../lib/vistas'
@@ -62,6 +63,7 @@ export function RolesVista(p: VistaProps) {
 
 export default function RolesTercero({ terceroId, puedeEditar }: { terceroId: string; puedeEditar: boolean }) {
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const [roles, setRoles] = useState<Rol[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   // undefined: cerrado; null: alta
@@ -88,8 +90,8 @@ export default function RolesTercero({ terceroId, puedeEditar }: { terceroId: st
     void recargar()
   }
 
-  function quitar(r: Rol) {
-    if (!window.confirm(`¿Quitar el rol ${nombreRol(r.rol).toLowerCase()}?`)) return
+  async function quitar(r: Rol) {
+    if (!(await confirmar({ titulo: `¿Quitar el rol ${nombreRol(r.rol).toLowerCase()}?`, accion: 'Quitar', peligro: true }))) return
     quitarRol(terceroId, r.rol).then(
       () => cerrar('Rol quitado'),
       (e) => avisar(traducirError(e), 'error'),

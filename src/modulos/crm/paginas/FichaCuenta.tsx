@@ -8,6 +8,7 @@ import Pestanas, { PanelPestana } from '../../../components/Pestanas'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { AJUSTES_POR_DEFECTO, nombreEtapa } from '../lib/catalogos'
 import {
   archivarCuenta,
@@ -139,6 +140,7 @@ export default function FichaCuenta() {
   const { id = '' } = useParams<{ id: string }>()
   const { hasPerm, profile, session } = useAuth()
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const navigate = useNavigate()
   const [cuenta, setCuenta] = useState<Cuenta | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -209,8 +211,15 @@ export default function FichaCuenta() {
     )
   }
 
-  function borrar() {
-    if (!cuenta || !window.confirm(`¿Borrar «${cuenta.nombre}» con sus contactos, actividades y datos asociados? No se puede deshacer.`)) return
+  async function borrar() {
+    if (!cuenta) return
+    const si = await confirmar({
+      titulo: `¿Borrar «${cuenta.nombre}» con sus contactos, actividades y datos asociados?`,
+      texto: 'No se puede deshacer.',
+      accion: 'Borrar',
+      peligro: true,
+    })
+    if (!si) return
     borrarCuenta(cuenta.id).then(
       () => {
         avisar('Cuenta borrada')

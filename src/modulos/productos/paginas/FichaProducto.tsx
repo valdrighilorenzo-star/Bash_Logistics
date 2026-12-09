@@ -8,6 +8,7 @@ import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
 import { useInstalacion } from '../../../context/InstalacionContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { modulosVisibles } from '../../../lib/modulos'
 import { ruta } from '../lib/categorias'
 import { archivarProducto, borrarProducto, leerConversiones, leerHistorial, leerPersonas, leerProducto, traducirError, type Persona } from '../lib/datos'
@@ -234,6 +235,7 @@ export default function FichaProducto() {
   const { id = '' } = useParams<{ id: string }>()
   const { hasPerm, profile } = useAuth()
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const navigate = useNavigate()
   const [producto, setProducto] = useState<Producto | null>(null)
   const [conversiones, setConversiones] = useState<Conversion[] | null>(null)
@@ -288,8 +290,15 @@ export default function FichaProducto() {
     )
   }
 
-  function borrar() {
-    if (!producto || !window.confirm(`¿Borrar ${producto.codigo} «${producto.nombre}» con sus unidades alternas? No se puede deshacer.`)) return
+  async function borrar() {
+    if (!producto) return
+    const si = await confirmar({
+      titulo: `¿Borrar ${producto.codigo} «${producto.nombre}» con sus unidades alternas?`,
+      texto: 'No se puede deshacer.',
+      accion: 'Borrar',
+      peligro: true,
+    })
+    if (!si) return
     borrarProducto(producto.id).then(
       () => {
         avisar('Producto borrado')

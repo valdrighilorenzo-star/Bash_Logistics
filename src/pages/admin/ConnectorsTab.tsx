@@ -17,6 +17,7 @@ import InfoI from '../../components/InfoI'
 import { AVISO_ICONO_PROPIO, tieneIconoPropio } from '../../lib/iconos-apps'
 import { SkeletonFilas } from '../../components/Skeleton'
 import { logAction } from '../../lib/audit'
+import { useConfirmar } from '../../lib/confirmar'
 import RolesField from './RolesField'
 
 const EMPTY: ConnectorInput = {
@@ -31,6 +32,7 @@ const EMPTY: ConnectorInput = {
 }
 
 export default function ConnectorsTab() {
+  const confirmar = useConfirmar()
   // null = cargando (skeleton), [] = sin herramientas
   const [connectors, setConnectors] = useState<Connector[] | null>(null)
   const [roleNames, setRoleNames] = useState<string[]>([])
@@ -179,12 +181,13 @@ export default function ConnectorsTab() {
   }
 
   async function remove(connector: Connector) {
-    if (
-      !window.confirm(
-        `¿Eliminar "${connector.name}"? Esta acción no se puede deshacer.`
-      )
-    )
-      return
+    const si = await confirmar({
+      titulo: `¿Eliminar "${connector.name}"?`,
+      texto: 'Esta acción no se puede deshacer.',
+      accion: 'Eliminar',
+      peligro: true,
+    })
+    if (!si) return
     setErrorFila(null)
     try {
       await deleteConnector(connector.id)

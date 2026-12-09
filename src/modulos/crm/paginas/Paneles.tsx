@@ -4,6 +4,7 @@ import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { borrarActividad, leerActividades, leerHistorial, traducirError, type Cambio, type Responsable } from '../lib/datos'
 import type { Actividad, Contacto } from '../lib/tipos'
 import { fmtFechaHora, nombreTipoActividad } from '../lib/vistas'
@@ -29,6 +30,7 @@ export function ActividadesPanel({
   responsables: Responsable[]
 }) {
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const [lista, setLista] = useState<Actividad[] | null>(null)
   const [editando, setEditando] = useState<Actividad | 'nueva' | null>(null)
   const [recarga, setRecarga] = useState(0)
@@ -77,8 +79,8 @@ export function ActividadesPanel({
                   <button
                     type="button"
                     className="btn-ghost btn-small"
-                    onClick={() => {
-                      if (!window.confirm('¿Borrar esta actividad?')) return
+                    onClick={async () => {
+                      if (!(await confirmar({ titulo: '¿Borrar esta actividad?', accion: 'Borrar', peligro: true }))) return
                       borrarActividad(a.id).then(
                         () => setRecarga((x) => x + 1),
                         (e) => avisar(traducirError(e), 'error'),

@@ -4,6 +4,7 @@ import ErrorCarga from '../../components/ErrorCarga'
 import { SkeletonFilas } from '../../components/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { logAction } from '../../lib/audit'
+import { useConfirmar } from '../../lib/confirmar'
 import {
   countRoleMembers,
   createRole,
@@ -60,6 +61,7 @@ const DEFAULT_COLOR = '#8A94A6'
 
 export default function RolesTab() {
   const { profile } = useAuth()
+  const confirmar = useConfirmar()
   const isAdmin = !!profile?.roles.includes('admin')
   const misPermisos = profile?.permissions ?? []
   const [roles, setRoles] = useState<RoleDef[]>([])
@@ -309,11 +311,12 @@ export default function RolesTab() {
     }
     const aviso =
       asignados > 0
-        ? `¿Eliminar el rol "${role.name}"? ${asignados} miembro(s) lo tienen asignado y lo PERDERÁN al instante, junto con los permisos que les daba.`
+        ? `${asignados} miembro(s) lo tienen asignado y lo PERDERÁN al instante, junto con los permisos que les daba.`
         : asignados === 0
-          ? `¿Eliminar el rol "${role.name}"? Ningún miembro lo tiene asignado.`
-          : `¿Eliminar el rol "${role.name}"? Si algún miembro lo tiene asignado, lo perderá al instante.`
-    if (!window.confirm(aviso)) return
+          ? 'Ningún miembro lo tiene asignado.'
+          : 'Si algún miembro lo tiene asignado, lo perderá al instante.'
+    const si = await confirmar({ titulo: `¿Eliminar el rol "${role.name}"?`, texto: aviso, accion: 'Eliminar', peligro: true })
+    if (!si) return
     try {
       await deleteRole(role.name)
       void logAction('rol.eliminar', 'Eliminó el rol "' + role.name + '"', 'roles', role.name)

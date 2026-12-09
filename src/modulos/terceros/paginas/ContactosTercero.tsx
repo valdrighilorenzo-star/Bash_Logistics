@@ -3,6 +3,7 @@ import ErrorCarga from '../../../components/ErrorCarga'
 import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { borrarContacto, leerContactos, traducirError } from '../lib/datos'
 import type { Contacto } from '../lib/tipos'
 import FormContacto from './FormContacto'
@@ -88,6 +89,7 @@ export function ContactosVista(p: VistaProps) {
 
 export default function ContactosTercero({ terceroId, puedeEditar }: { terceroId: string; puedeEditar: boolean }) {
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const [contactos, setContactos] = useState<Contacto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   // undefined: cerrado; null: alta
@@ -108,8 +110,9 @@ export default function ContactosTercero({ terceroId, puedeEditar }: { terceroId
     void recargar()
   }, [recargar])
 
-  function borrar(c: Contacto) {
-    if (!window.confirm(`¿Borrar el contacto «${c.nombre}»? No se puede deshacer.`)) return
+  async function borrar(c: Contacto) {
+    const si = await confirmar({ titulo: `¿Borrar el contacto «${c.nombre}»?`, texto: 'No se puede deshacer.', accion: 'Borrar', peligro: true })
+    if (!si) return
     borrarContacto(c.id).then(
       () => {
         avisar('Contacto borrado')

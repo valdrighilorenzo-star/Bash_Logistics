@@ -8,6 +8,7 @@ import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
 import { useInstalacion } from '../../../context/InstalacionContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { puedeVerModulo } from '../../../lib/modulos'
 import { leerPersonas, type Persona } from '../../productos/lib/datos'
 import { esUuid } from '../../productos/lib/filtros'
@@ -404,6 +405,7 @@ export default function DocumentoPagina() {
   const { hasPerm, profile } = useAuth()
   const { activos } = useInstalacion()
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const navigate = useNavigate()
   const hoy = useHoy()
   const puedeEditar = hasPerm('edit_inventario')
@@ -563,8 +565,9 @@ export default function DocumentoPagina() {
           void cargar()
         }}
         alEditar={() => cargadas && setAbierto({ tipo: 'editar' })}
-        alBorrar={() => {
-          if (!window.confirm('¿Borrar este borrador con sus líneas? No se puede deshacer.')) return
+        alBorrar={async () => {
+          const si = await confirmar({ titulo: '¿Borrar este borrador con sus líneas?', texto: 'No se puede deshacer.', accion: 'Borrar', peligro: true })
+          if (!si) return
           void accion(async () => {
             await borrarDocumento(id)
             avisar('Borrador borrado')

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import ErrorCarga from '../../../components/ErrorCarga'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import CabeceraAdmin from '../../../pages/admin/CabeceraAdmin'
 import { etapasOrdenadas, validarAjustes } from '../lib/catalogos'
 import { borrarCampo, guardarAjustesCrm, guardarCampo, leerAjustesCrm, leerCampos, traducirError } from '../lib/datos'
@@ -72,6 +73,7 @@ const CAMPO_VACIO: CampoDef = { clave: '', entidad: 'cuenta', etiqueta: '', tipo
 
 function FilaCampo({ def, nuevo, alGuardado }: { def: CampoDef; nuevo: boolean; alGuardado: () => void }) {
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const [d, setD] = useState(def)
   const [opciones, setOpciones] = useState(def.opciones.join(', '))
   const valida = RE_CLAVE_CAMPO.test(d.clave) && d.etiqueta.trim() !== '' && (d.tipo !== 'lista' || lista(opciones).length > 0)
@@ -117,8 +119,14 @@ function FilaCampo({ def, nuevo, alGuardado }: { def: CampoDef; nuevo: boolean; 
         <button
           type="button"
           className="btn-ghost btn-small"
-          onClick={() => {
-            if (!window.confirm(`¿Borrar el campo ${def.clave}? Las cuentas que lo tengan no se podrán editar hasta quitar su valor.`)) return
+          onClick={async () => {
+            const si = await confirmar({
+              titulo: `¿Borrar el campo ${def.clave}?`,
+              texto: 'Las cuentas que lo tengan no se podrán editar hasta quitar su valor.',
+              accion: 'Borrar',
+              peligro: true,
+            })
+            if (!si) return
             borrarCampo(def.clave).then(alGuardado, (e) => avisar(traducirError(e), 'error'))
           }}
         >

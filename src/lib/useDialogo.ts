@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
+import { abrirPregunta } from './confirmar'
 
 // Accesibilidad de diálogos y hojas del shell, las mismas reglas que
 // ldDialogo de /apps/shared/ui.js (ver GUIA-UI.md, «Modales y drawers»):
@@ -95,8 +96,11 @@ function aislar() {
 }
 
 function pedirCierre(o: OpcionesDialogo) {
-  if (o.sucio?.() && !window.confirm('¿Descartar los cambios sin guardar?')) return
-  o.alCerrar()
+  if (!o.sucio?.()) return o.alCerrar()
+  void abrirPregunta({ titulo: '¿Descartar los cambios sin guardar?', accion: 'Descartar', peligro: true })
+    .respuesta.then((si) => {
+      if (si) o.alCerrar()
+    })
 }
 
 function alTeclear(e: KeyboardEvent) {

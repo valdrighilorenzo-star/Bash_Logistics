@@ -14,6 +14,7 @@ import {
 } from '../lib/datos'
 import { fmtFecha, fmtFechaHora } from '../lib/vistas'
 import { campoPersona } from '../../../lib/campos'
+import { useConfirmar } from '../../../lib/confirmar'
 
 const TIPO: Record<TipoConsentimiento, string> = { tratamiento_datos: 'Tratamiento de datos', datos_salud: 'Datos de salud' }
 const MEDIO: Record<MedioConsentimiento, string> = { escrito: 'Escrito', digital: 'Digital', verbal_grabado: 'Verbal grabado' }
@@ -36,6 +37,7 @@ export function ConsentimientosPanel({
   alNuevo: () => void
 }) {
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   return (
     <>
       {puedeRegistrar && (
@@ -77,8 +79,8 @@ export function ConsentimientosPanel({
                   <button
                     type="button"
                     className="btn-ghost btn-small"
-                    onClick={() => {
-                      if (!window.confirm('¿Revocar este consentimiento?')) return
+                    onClick={async () => {
+                      if (!(await confirmar({ titulo: '¿Revocar este consentimiento?', accion: 'Revocar', peligro: true }))) return
                       revocarConsentimiento(c.id).then(alCambio, (e) => avisar(traducirError(e), 'error'))
                     }}
                   >

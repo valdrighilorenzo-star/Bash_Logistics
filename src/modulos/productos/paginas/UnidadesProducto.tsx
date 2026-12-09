@@ -3,6 +3,7 @@ import Dialogo from '../../../components/Dialogo'
 import EstadoVacio from '../../../components/EstadoVacio'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { textoConversion, validarFactor } from '../lib/conversiones'
 import { guardarConversion, quitarConversion, traducirError } from '../lib/datos'
 import { aTextoComa, leerDecimal } from '../lib/numeros'
@@ -181,10 +182,11 @@ export default function UnidadesProducto({
   alReintentar: () => void
 }) {
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const [editando, setEditando] = useState<Conversion | 'nueva' | null>(null)
 
-  function quitar(c: Conversion) {
-    if (!window.confirm(`¿Quitar la unidad alterna ${nombreUnidad(catalogos, c.unidad)}?`)) return
+  async function quitar(c: Conversion) {
+    if (!(await confirmar({ titulo: `¿Quitar la unidad alterna ${nombreUnidad(catalogos, c.unidad)}?`, accion: 'Quitar', peligro: true }))) return
     quitarConversion(producto.id, c.unidad).then(
       () => {
         avisar('Unidad alterna quitada')

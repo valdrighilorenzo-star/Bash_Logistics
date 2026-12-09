@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import App from './App'
+import Confirmaciones from './components/Confirmaciones'
 import { AuthProvider } from './context/AuthContext'
 import { AvisosProvider } from './context/AvisosContext'
 import { InstalacionProvider } from './context/InstalacionContext'
@@ -24,6 +25,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <AvisosProvider>
             <App />
           </AvisosProvider>
+          <Confirmaciones />
         </InstalacionProvider>
       </AuthProvider>
     </BrowserRouter>

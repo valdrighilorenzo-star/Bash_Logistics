@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { logAction } from '../lib/audit'
+import { useConfirmar } from '../lib/confirmar'
 import { NOMBRE_PORTAL } from '../lib/instalacion'
 import { supabase } from '../lib/supabase'
 import Dialogo from './Dialogo'
@@ -26,6 +27,7 @@ export default function MfaModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const idCodigo = useId()
+  const preguntar = useConfirmar()
 
   async function cargar() {
     const { data, error: err } = await supabase.auth.mfa.listFactors()
@@ -116,12 +118,13 @@ export default function MfaModal({ onClose }: { onClose: () => void }) {
 
   async function desactivar() {
     if (estado.fase !== 'activo') return
-    if (
-      !window.confirm(
-        '¿Desactivar la verificación en dos pasos? Tu cuenta volverá a protegerse solo con la contraseña.'
-      )
-    )
-      return
+    const si = await preguntar({
+      titulo: '¿Desactivar la verificación en dos pasos?',
+      texto: 'Tu cuenta volverá a protegerse solo con la contraseña.',
+      accion: 'Desactivar',
+      peligro: true,
+    })
+    if (!si) return
     setBusy(true)
     setError(null)
     const { error: err } = await supabase.auth.mfa.unenroll({ factorId: estado.factorId })

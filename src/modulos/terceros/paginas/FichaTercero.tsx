@@ -8,6 +8,7 @@ import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
 import { useInstalacion } from '../../../context/InstalacionContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { formatearDocumento, TIPOS_DOCUMENTO } from '../../../lib/documento'
 import { modulosVisibles } from '../../../lib/modulos'
 import { leerPersonas, type Persona } from '../../productos/lib/datos'
@@ -226,6 +227,7 @@ export function FichaTerceroVista(p: VistaProps) {
 function Ficha({ id }: { id: string }) {
   const { hasPerm, profile } = useAuth()
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const navigate = useNavigate()
   // Sin forma de uuid no existe: no se pregunta a la base
   const idValido = esUuid(id)
@@ -265,8 +267,10 @@ function Ficha({ id }: { id: string }) {
     )
   }
 
-  function borrar() {
-    if (!tercero || !window.confirm(`¿Borrar «${tercero.nombre}» con sus roles y contactos? No se puede deshacer.`)) return
+  async function borrar() {
+    if (!tercero) return
+    const si = await confirmar({ titulo: `¿Borrar «${tercero.nombre}» con sus roles y contactos?`, texto: 'No se puede deshacer.', accion: 'Borrar', peligro: true })
+    if (!si) return
     borrarTercero(tercero.id).then(
       () => {
         avisar('Tercero borrado')

@@ -7,6 +7,7 @@ import Pestanas, { PanelPestana } from '../../../components/Pestanas'
 import { SkeletonLineas } from '../../../components/Skeleton'
 import { useAuth } from '../../../context/AuthContext'
 import { useAvisos } from '../../../context/AvisosContext'
+import { useConfirmar } from '../../../lib/confirmar'
 import { AJUSTES_POR_DEFECTO } from '../lib/catalogos'
 import {
   archivarContacto,
@@ -36,6 +37,7 @@ export default function FichaContacto() {
   const { id = '' } = useParams<{ id: string }>()
   const { hasPerm, profile } = useAuth()
   const avisar = useAvisos()
+  const confirmar = useConfirmar()
   const navigate = useNavigate()
   const [c, setC] = useState<ContactoConCuenta | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -127,8 +129,9 @@ export default function FichaContacto() {
           <button
             type="button"
             className="btn-ghost btn-danger"
-            onClick={() => {
-              if (!window.confirm(`¿Borrar el contacto «${c.nombre}»? No se puede deshacer.`)) return
+            onClick={async () => {
+              const si = await confirmar({ titulo: `¿Borrar el contacto «${c.nombre}»?`, texto: 'No se puede deshacer.', accion: 'Borrar', peligro: true })
+              if (!si) return
               borrarContacto(c.id).then(
                 () => navigate(`/crm/cuentas/${c.cuenta_id}`),
                 (e) => avisar(traducirError(e), 'error'),
