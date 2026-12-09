@@ -6046,7 +6046,7 @@ begin
          'insert into public.compras_ordenes_lineas (orden_id, producto_id, cantidad, precio_unitario, impuesto) values (%L, %L, 1, 10, ''prueba_rls_com_arch'')',
          v_o3, v_p1));
   v := substr(v, 4);
-  r := r || E'\n' || case when v = '23514 compras_no_comprable / 23514 compras_cantidad / 23514 compras_decimales / 23514 compras_ordenes_lineas_precio_unitario_check / 42501 / 42501 / 42501 / entró 3001.67 ' || v_moneda || ' prueba_rls_com_iva /entró iva_excluido 0 / 23514 productos_impuesto_archivado' then 'OK      ' else 'FALLA   ' end || '24.4  líneas: no comprable, cantidad 0, 1,5 und, precio −1; subtotal, porcentaje o recibido (sin grant); válida; excluida; clase archivada → 23514 ×4 / 42501 ×3 / entró 3001.67 en la moneda base con la clase del producto / entró excluida 0 / 23514 productos_impuesto_archivado · ' || v;
+  r := r || E'\n' || case when v = '23514 compras_no_comprable / 23514 compras_cantidad / 23514 compras_decimales / 23514 compras_ordenes_lineas_precio_unitario_check / 42501 / 42501 / 42501 / entró 3001.67 ' || v_moneda || ' prueba_rls_com_iva / entró iva_excluido 0 / 23514 productos_impuesto_archivado' then 'OK      ' else 'FALLA   ' end || '24.4  líneas: no comprable, cantidad 0, 1,5 und, precio −1; subtotal, porcentaje o recibido (sin grant); válida; excluida; clase archivada → 23514 ×4 / 42501 ×3 / entró 3001.67 en la moneda base con la clase del producto / entró excluida 0 / 23514 productos_impuesto_archivado · ' || v;
 
   -- 24.5 Las tres líneas de 5.2 del diseño y su desglose
   v_caso := '24.5';

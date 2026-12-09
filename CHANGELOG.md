@@ -35,6 +35,7 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.25 — Documentación interna del proyecto.
 - 0.7.26 — Documentación interna del proyecto.
 - 0.7.27 — Herramientas internas del proyecto.
+- 0.7.27b — Herramientas internas del proyecto.
 
 ## 0.2 — CRM nativo (2026-11-09)
 
