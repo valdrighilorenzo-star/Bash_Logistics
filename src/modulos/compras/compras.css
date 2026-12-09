@@ -1,0 +1,243 @@
+/* Compras: solo lo que no da el shell. Tabla en escritorio, tarjetas en móvil */
+.com-tarjetas {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.com-tarjeta {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 8px;
+}
+.com-linea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+/* Zona de clic mínima de 24 px en los enlaces que abren una fila */
+.page-compras td a,
+.com-tarjeta a,
+.com-lista a {
+  display: inline-block;
+  min-height: 24px;
+  font-weight: 600;
+}
+.com-fila {
+  cursor: pointer;
+}
+.com-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.com-codigo {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.com-marca {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.com-marca-error {
+  border-color: var(--danger);
+}
+.com-alerta {
+  border-left: 3px solid var(--danger);
+  padding-left: 8px;
+}
+.com-nota {
+  display: block;
+}
+.com-mas {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+.com-form {
+  display: grid;
+  gap: 10px;
+}
+.com-form label {
+  display: grid;
+  gap: 4px;
+}
+.com-fechas,
+.com-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 8px 0;
+}
+.com-fechas label {
+  display: grid;
+  gap: 4px;
+}
+.com-lista,
+.com-opciones {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.com-lista > li {
+  justify-content: flex-start;
+  gap: 16px;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+}
+.com-opciones {
+  display: grid;
+  gap: 4px;
+}
+.com-opciones button {
+  width: 100%;
+  text-align: left;
+}
+.com-datos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+}
+.com-datos dt {
+  color: var(--text-muted);
+}
+.com-datos dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.com-totales {
+  display: grid;
+  justify-content: end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.com-sumas {
+  display: grid;
+  grid-template-columns: 1fr max-content;
+  gap: 4px 24px;
+  margin: 0;
+}
+.com-sumas dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.com-fila-error td {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+/* Vista imprimible: se monta en <body> y oculta el marco del shell */
+body:has(> .com-hoja) > #root {
+  display: none;
+}
+.com-hoja {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+.com-hoja .table {
+  width: 100%;
+  margin-top: 16px;
+}
+.com-hoja-acciones {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.com-hoja-empresa {
+  font-weight: 600;
+  margin: 0;
+}
+.com-hoja-anulada {
+  display: inline-block;
+  border: 2px solid currentColor;
+  border-radius: var(--radius);
+  padding: 2px 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.com-hoja-notas {
+  white-space: pre-wrap;
+}
+@media print {
+  /* En papel, los colores del sistema sea cual sea el tema */
+  body:has(> .com-hoja) {
+    background: Canvas;
+  }
+  .com-hoja {
+    color-scheme: light;
+    --text: CanvasText;
+    --text-muted: CanvasText;
+    --border: GrayText;
+    color: CanvasText;
+    max-width: none;
+    padding: 0;
+  }
+  .com-hoja-acciones {
+    display: none;
+  }
+  .com-hoja tr {
+    break-inside: avoid;
+  }
+}
+
+@media (max-width: 760px) {
+  .com-tabla {
+    display: none;
+  }
+  .com-tarjetas {
+    display: block;
+  }
+  .com-datos {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .com-datos dd {
+    margin-bottom: 8px;
+  }
+  .com-totales {
+    justify-content: stretch;
+  }
+  /* Las líneas de un documento son una sola tabla: cada fila pasa a tarjeta */
+  .page-compras .table.com-lineas,
+  .page-compras .com-lineas tbody {
+    display: block;
+    width: 100%;
+  }
+  .page-compras .com-lineas thead {
+    display: none;
+  }
+  .page-compras .com-lineas tr {
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .page-compras .com-lineas td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+    text-align: right;
+  }
+  .page-compras .com-lineas td::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+    text-align: left;
+  }
+}
