@@ -41,6 +41,7 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.29 — Interfaz: las preguntas antes de borrar, quitar o revocar se hacen en una ventana propia de la aplicación, con el botón de la acción en rojo y Cancelar enfocado, en lugar de la ventana del navegador.
 - 0.7.30 — Seguridad: el tope de actividad por persona ya no se puede eludir con funciones que mencionen en un comentario a las que están exentas.
 - 0.7.31 — Compras y Administración: pestaña Compras en Administración para fijar el umbral de aprobación, y pestaña Compras en la ficha de un tercero con sus órdenes.
+- 0.7.32 — Documentación interna del proyecto.
 
 ## 0.2 — CRM nativo (2026-11-09)
 
