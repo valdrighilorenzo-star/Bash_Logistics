@@ -1036,7 +1036,13 @@ begin
     end if;
 
     -- 6) Existencias: con el módulo activo y algún bien, todo lo que la
-    -- entrada exige, antes de escribir nada
+    -- entrada exige, antes de escribir nada. La fila de Existencias en
+    -- modulos_instalacion queda for share hasta el final de la transacción:
+    -- choca con el bloqueo de fila del update o el delete que lo desactiva,
+    -- y la guarda del 29b, que corre después de ese bloqueo, ve esta
+    -- recepción publicada. Sin fila no hay nada que bloquear. La actividad
+    -- se relee en una sentencia aparte, con una instantánea posterior
+    perform 1 from public.modulos_instalacion m where m.slug = 'inventario' for share;
     v_mueve := public.has_modulo('inventario')
                and exists (select 1 from public.compras_recepciones_lineas rl join public.productos k on k.id = rl.producto_id
                             where rl.recepcion_id = p_id and k.tipo = 'bien');
@@ -1489,6 +1495,11 @@ begin
      or position('order by k.id for share' in v_src_rec) = 0
      or position('lock_not_available or deadlock_detected' in v_src_rec) = 0 then
     raise exception '29-compras: compras_recepcion_cambiar sin la recepción antes que la orden, las líneas de la orden antes de comparar lo recibido, los productos for share o compras_ocupado';
+  end if;
+  if position('from public.modulos_instalacion m where m.slug = ''inventario'' for share' in v_src_rec) = 0
+     or position('from public.modulos_instalacion m where m.slug = ''inventario'' for share' in v_src_rec)
+        > position('v_mueve := public.has_modulo(''inventario'')' in v_src_rec) then
+    raise exception '29-compras: compras_recepcion_cambiar no bloquea la fila de Existencias for share antes de leer si está activo';
   end if;
   if position('for share' in (select p.prosrc from pg_catalog.pg_proc p where p.oid = 'public.compras_orden_linea_validar()'::regprocedure)) = 0
      or position('for share' in (select p.prosrc from pg_catalog.pg_proc p where p.oid = 'public.compras_recepcion_linea_validar()'::regprocedure)) = 0 then

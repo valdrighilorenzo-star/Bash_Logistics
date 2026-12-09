@@ -1653,6 +1653,13 @@ describe('esquema: 29-compras', () => {
     expect(sql).toContain("('compras_recepcion', 'RC-', 5, 'con_huecos')")
   })
 
+  it('publicar una recepción bloquea la fila de Existencias for share antes de leer si está activo (59)', () => {
+    const i = sql.indexOf("perform 1 from public.modulos_instalacion m where m.slug = 'inventario' for share;")
+    expect(i).toBeGreaterThan(0)
+    expect(i).toBeLessThan(sql.indexOf("v_mueve := public.has_modulo('inventario')"))
+    expect(verificar).toContain("position('from public.modulos_instalacion m where m.slug = ''inventario'' for share' in p.prosrc)")
+  })
+
   it('verificar.sql trae las 50 a 60 de Compras, OMITIDO si no está instalado', () => {
     for (let n = 50; n <= 60; n++) expect(verificar, String(n)).toMatch(new RegExp(`select ${n},\\s+'compras: `))
     expect(verificar.match(/'Compras no está instalado \(29-compras\.sql\)'/g)?.length).toBe(11)
@@ -1663,7 +1670,7 @@ describe('esquema: 29-compras', () => {
 
   it('la sección 24 de rls-simulacion sale OMITIDO sin 29-compras.sql, actúa por RPC y trae los casos del diseño', () => {
     expect(s24).toContain('OMITIDO 24    compras · falta 29-compras.sql')
-    for (let n = 1; n <= 43; n++) expect(s24, `24.${n}`).toContain(`'24.${n}${n < 10 ? '  ' : ' '}`)
+    for (let n = 1; n <= 45; n++) expect(s24, `24.${n}`).toContain(`'24.${n}${n < 10 ? '  ' : ' '}`)
     expect(s24).toContain('perform public.compras_orden_cambiar(p_id, p_accion, v_h, p_motivo);')
     expect(s24).toContain('perform public.compras_recepcion_cambiar(p_id, p_accion, p_motivo);')
     expect(s24).toContain("delete from public.user_roles ur where ur.user_id not in (v_miembro, v_admin);")
@@ -1692,7 +1699,7 @@ describe('esquema: 24b-inventario-externa y 29b-compras-inventario', () => {
   it('24b: la guarda lee la pila de llamadas, cierra el paso con una homónima y va antes de zy_estados_guardia', () => {
     const c = cuerpo(b24, 'inventario_externa_guardia')
     expect(c).toContain('get diagnostics v_pila = pg_context;')
-    expect(c).toContain("v_pila ~ '\\n[^\\n\"]* (public\\.)?inventario_anular_externa\\(text,uuid,text\\) '")
+    expect(c).toContain("v_pila ~ '\\n[^\\n\\t\" ]+ [^\\n\\t\" ]+ (public\\.)?inventario_anular_externa\\(text,uuid,text\\) [^\\n\"]* [0-9]+ '")
     expect(c).toContain("p.pronamespace <> 'public'::pg_catalog.regnamespace")
     expect(c).not.toMatch(/set_config|current_setting/)
     expect(c).toContain("hint = 'inventario_origen_externo'")
@@ -1709,6 +1716,7 @@ describe('esquema: 24b-inventario-externa y 29b-compras-inventario', () => {
     expect(b29).toMatch(/create trigger compras_inventario_desactivar_guardia before update or delete on public\.modulos_instalacion/)
     expect(cuerpo(b29, 'compras_inventario_desactivar_guardia')).toContain("hint = 'compras_existencias_vinculadas'")
     for (const k of ['compras_recepciones_bodega_id_fkey', 'compras_recepciones_entrada_id_fkey']) expect(b29).toContain(`'${k}'`)
+    expect(b29.match(/k\.contype = 'f' and k\.convalidated/g)?.length).toBe(2)
     expect(b29).toMatch(/foreign key \(%I\) references %s \(id\) on delete restrict/)
   })
 

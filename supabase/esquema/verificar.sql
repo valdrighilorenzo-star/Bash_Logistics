@@ -1254,11 +1254,11 @@ compras_58 as (
   where not exists (select 1 from pg_trigger g
                     where g.tgrelid = to_regclass(x.t) and g.tgname = x.g and not g.tgisinternal and g.tgenabled <> 'D')
   union all
-  select 'falta la llave ' || x.k
+  select 'falta la llave o no está validada: ' || x.k
   from unnest(array['compras_recepciones_bodega_id_fkey', 'compras_recepciones_entrada_id_fkey']) as x(k)
   where not exists (select 1 from pg_constraint k
                     where k.conrelid = to_regclass('public.compras_recepciones') and k.conname = x.k and k.contype = 'f'
-                      and k.confdeltype = 'r')
+                      and k.convalidated and k.confdeltype = 'r')
 ),
 compras_58_datos as (
   select (select p58_inactivo from compras_datos)::text || ' recepción(es) publicadas que movieron existencias con Existencias inactivo' as motivo
@@ -1295,6 +1295,24 @@ compras_59 as (
            > position('from public.compras_ordenes k where k.id = rc.orden_id for ' || 'up' || 'date' in p.prosrc)
          or position('where l.orden_id = o.id order by l.id for ' || 'up' || 'date' in p.prosrc)
            > position('compras_sobre_recepcion' in p.prosrc))
+  union all
+  -- Publicar una recepción contra desactivar Existencias: la fila de
+  -- Existencias for share antes de leer si está activo, frente al bloqueo
+  -- de fila del update o el delete sobre el que corre la guarda del 29b
+  select 'compras_recepcion_cambiar no bloquea la fila de Existencias for share antes de leer si está activo'
+  from pg_proc p
+  where p.oid = to_regprocedure('public.compras_recepcion_cambiar(uuid,text,text)')
+    and (position('from public.modulos_instalacion m where m.slug = ''inventario'' for share' in p.prosrc) = 0
+         or position('from public.modulos_instalacion m where m.slug = ''inventario'' for share' in p.prosrc)
+           > position('v_mueve := public.has_modulo(''inventario'')' in p.prosrc))
+  union all
+  -- La guarda, por fila, antes de cambiar o borrar la fila y volatile (su
+  -- consulta toma una instantánea nueva tras el bloqueo)
+  select 'la guarda compras_inventario_desactivar_guardia no es por fila, antes de cambiar y de borrar, o no es volatile'
+  from pg_trigger g
+  join pg_proc p on p.oid = g.tgfoid
+  where g.tgrelid = to_regclass('public.modulos_instalacion') and g.tgname = 'compras_inventario_desactivar_guardia' and not g.tgisinternal
+    and (g.tgtype::int & 1 = 0 or g.tgtype::int & 2 = 0 or g.tgtype::int & 8 = 0 or g.tgtype::int & 16 = 0 or p.provolatile <> 'v')
   union all
   select x.firma || ' no lee su documento for share'
   from unnest(array['public.compras_orden_linea_validar()', 'public.compras_recepcion_linea_validar()']) as x(firma)

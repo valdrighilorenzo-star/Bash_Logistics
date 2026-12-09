@@ -5526,7 +5526,7 @@ end $$;
 -- ============ 24) Compras: órdenes, aprobación, recepciones y puente con Existencias ============
 -- 29-compras.sql con productos, terceros y compras activos en la
 -- transacción (se deshace); Existencias inactivo en los casos base y activo
--- en los del puente (24.20 a 24.27, 24.39 y 24.40), que salen OMITIDO si
+-- en los del puente (24.20 a 24.27, 24.39, 24.40, 24.44 y 24.45), que salen OMITIDO si
 -- falta 24b-inventario-externa.sql o 29b-compras-inventario.sql. Roles de
 -- prueba prueba-rls-com-ver (app_compras), -edit (más edit_compras), -apr
 -- (más aprobar_compras), -rec (app_compras y recibir_compras), -inv
@@ -5650,6 +5650,8 @@ declare
   v_r35c uuid;
   v_r39 uuid;
   v_r40 uuid;
+  v_o44 uuid;
+  v_r44 uuid;
   v_ext uuid := gen_random_uuid();
   v_caso text := '24';
 begin
@@ -6417,7 +6419,7 @@ begin
 
   -- Casos del puente con Existencias: 24b y 29b aplicados, Existencias activo
   if not v_puente then
-    r := r || E'\nOMITIDO 24.20 a 24.27, 24.39 y 24.40 · puente con Existencias · falta 24-inventario.sql, 24b-inventario-externa.sql o 29b-compras-inventario.sql';
+    r := r || E'\nOMITIDO 24.20 a 24.27, 24.39, 24.40, 24.44 y 24.45 · puente con Existencias · falta 24-inventario.sql, 24b-inventario-externa.sql o 29b-compras-inventario.sql';
   else
     update public.modulos_instalacion set activo = true where slug = 'inventario';
 
@@ -6637,6 +6639,135 @@ begin
     update public.instalacion set moneda_base = v_moneda where id = 1;
     v := v || coalesce((select ' ' || k.estado from public.compras_recepciones k where k.id = v_r40), '');
     r := r || E'\n' || case when w = 'aprobada' and v = '23514 compras_moneda borrador' then 'OK      ' else 'FALLA   ' end || '24.40 moneda base cambiada después de emitir: publicar con Existencias → 23514 compras_moneda y sigue en borrador · ' || v;
+
+    -- 24.44 Fecha cerrada con Existencias: orden de hace 20 días y recepción
+    -- de hace 15; con el periodo cerrado, publicar; reabierto, publicar;
+    -- cerrado otra vez, anular. Ningún rechazo deja rastro en la recepción,
+    -- la orden ni Existencias. La recepción queda publicada para 24.45
+    v_caso := '24.44';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-edit']);
+    v_o44 := pg_temp.prueba_rls_com_orden(v_jm, v_t, jsonb_build_array(jsonb_build_object('p', v_p1, 'c', 2, 'precio', 10)), v_hoy - 20);
+    w := pg_temp.prueba_rls_com_accion(v_jm, v_o44, 'emitir');
+    v_r44 := pg_temp.prueba_rls_com_recepcion(v_o44, jsonb_build_array(jsonb_build_object('n', 1, 'c', 2)), v_b, v_hoy - 15);
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec', 'prueba-rls-com-inv']);
+    select count(*) into v_n from public.inventario_movimientos;
+    insert into public.bloqueos (fecha, motivo) values (v_hoy - 10, 'Prueba RLS cierra para 24.44');
+    v := pg_temp.prueba_rls_com_rec(v_jm, v_r44, 'publicar');
+    v := v || coalesce((select ' ' || k.estado || case when k.numero is null then ' sin número' else ' con número' end
+                               || case when k.entrada_id is null then ' sin entrada' else ' con entrada' end
+                          from public.compras_recepciones k where k.id = v_r44), '')
+         || ' ' || (select count(*) from public.inventario_documentos d where d.origen = 'compras' and d.origen_id = v_r44)
+         || ' ' || ((select count(*) from public.inventario_movimientos) - v_n)
+         || coalesce((select ' ' || trim_scale(l.cantidad_recibida_base) || ' ' || o.estado
+                        from public.compras_ordenes_lineas l join public.compras_ordenes o on o.id = l.orden_id where l.orden_id = v_o44), '');
+    insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre para la simulación');
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r44, 'publicar');
+    select k.entrada_id into v_e from public.compras_recepciones k where k.id = v_r44;
+    v := v || coalesce((select ' ' || d.estado from public.inventario_documentos d where d.id = v_e), ' sin entrada');
+    select count(*) into v_n from public.inventario_movimientos;
+    insert into public.bloqueos (fecha, motivo) values (v_hoy - 10, 'Prueba RLS cierra para 24.44');
+    v := v || ' / ' || pg_temp.prueba_rls_com_rec(v_jm, v_r44, 'anular', 'Prueba RLS anula la recepción');
+    insert into public.bloqueos (fecha, motivo) values ('2000-01-01', 'Prueba RLS reabre para la simulación');
+    v := v || coalesce((select ' ' || k.estado from public.compras_recepciones k where k.id = v_r44), '')
+         || coalesce((select ' ' || d.estado from public.inventario_documentos d where d.id = v_e), '')
+         || ' ' || ((select count(*) from public.inventario_movimientos) - v_n)
+         || coalesce((select ' ' || trim_scale(l.cantidad_recibida_base) || ' ' || o.estado
+                        from public.compras_ordenes_lineas l join public.compras_ordenes o on o.id = l.orden_id where l.orden_id = v_o44), '');
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when w = 'aprobada' and v = '23514 bloqueo_periodo borrador sin número sin entrada 0 0 0 aprobada / publicada publicado / 23514 bloqueo_periodo publicada publicado 0 2 recibida' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.44 fecha cerrada con Existencias: publicar; reabierto, publicar; cerrado, anular → 23514 bloqueo_periodo en borrador sin número, entrada ni movimientos, orden aprobada sin recibido / publicada con su entrada / 23514 bloqueo_periodo y todo sigue publicado, sin movimientos, orden recibida · ' || w || ' / ' || v || ' · cuadre ' || v_cuadre;
+
+    -- 24.45 Variantes de la pila ante la guarda de 24b, como la miembro con
+    -- recibir_compras, app_inventario y publicar_inventario, sobre la
+    -- entrada de 24.44. Todo en una subtransacción que se deshace y cada
+    -- variante en la suya: a) definer que llama a la externa por SQL
+    -- dinámico; b) definer que la llama con comentarios en la sentencia y
+    -- fuera de ella; c) definer que va directo a inventario_aplicar con la
+    -- firma de la externa en un comentario de la sentencia (antes de O16d
+    -- casaba con la pila); d) homónima en public con firma (text, uuid);
+    -- e) homónima en public con firma (text, uuid, text, text). Las dos
+    -- homónimas ya existen durante a) y b)
+    v_caso := '24.45';
+    perform pg_temp.prueba_rls_com_rol(v_miembro, array['prueba-rls-com-rec', 'prueba-rls-com-inv']);
+    begin
+      -- Corre p_sql con la sesión de p_claims, relee el estado del
+      -- documento p_doc en otra sentencia y deshace los dos
+      create function pg_temp.prueba_rls_com_deshecho(p_claims text, p_sql text, p_doc uuid) returns text language plpgsql as $f$
+      declare
+        v text;
+      begin
+        begin
+          v := pg_temp.prueba_rls_com_como(p_claims, p_sql);
+          v := v || coalesce((select ' ' || d.estado from public.inventario_documentos d where d.id = p_doc), ' sin documento');
+          raise exception 'deshacer' using errcode = 'PPSIM';
+        exception when sqlstate 'PPSIM' then null;
+        end;
+        return v;
+      end;
+      $f$;
+      create function public.prueba_rls_com_anula_din(p_id uuid) returns text language plpgsql security definer
+        set search_path = public, pg_temp as $g$
+      begin
+        execute format('select public.inventario_anular_externa(%L, %L, %L)', 'compras', p_id, 'Prueba RLS anula por SQL dinámico');
+        return 'anuló';
+      end;
+      $g$;
+      create function public.prueba_rls_com_anula_com(p_id uuid) returns text language plpgsql security definer
+        set search_path = public, pg_temp as $g$
+      begin
+        -- Nombra inventario_anular_externa(text,uuid,text) line 1 at PERFORM fuera de la sentencia
+        perform public.inventario_anular_externa('compras', p_id,
+          /* "inventario_aplicar(uuid,boolean,text)" */ 'Prueba RLS anula con comentarios');
+        return 'anuló';
+      end;
+      $g$;
+      create function public.prueba_rls_com_anula_falsa(p_id uuid) returns text language plpgsql security definer
+        set search_path = public, pg_temp as $g$
+      declare
+        v_doc uuid;
+      begin
+        select d.id into v_doc from public.inventario_documentos d
+         where d.origen = 'compras' and d.origen_id = p_id and d.estado = 'publicado';
+        perform public.inventario_aplicar(v_doc, true,
+          -- inventario_anular_externa(text,uuid,text) line 1 at PERFORM
+          'Prueba RLS anula sin la externa');
+        return 'anuló';
+      end;
+      $g$;
+      create function public.inventario_anular_externa(p_origen text, p_origen_id uuid) returns void language plpgsql security definer
+        set search_path = public, pg_temp as $g$
+      begin
+        perform public.inventario_aplicar((select d.id from public.inventario_documentos d
+                                            where d.origen = p_origen and d.origen_id = p_origen_id and d.estado = 'publicado'),
+                                          true, 'Prueba RLS homónima de dos argumentos');
+      end;
+      $g$;
+      create function public.inventario_anular_externa(p_origen text, p_origen_id uuid, p_motivo text, p_extra text) returns void
+        language plpgsql security definer set search_path = public, pg_temp as $g$
+      begin
+        perform public.inventario_aplicar((select d.id from public.inventario_documentos d
+                                            where d.origen = p_origen and d.origen_id = p_origen_id and d.estado = 'publicado'),
+                                          true, p_motivo);
+      end;
+      $g$;
+      grant execute on function public.prueba_rls_com_anula_din(uuid), public.prueba_rls_com_anula_com(uuid),
+        public.prueba_rls_com_anula_falsa(uuid), public.inventario_anular_externa(text, uuid),
+        public.inventario_anular_externa(text, uuid, text, text) to authenticated;
+      v := 'a ' || pg_temp.prueba_rls_com_deshecho(v_jm, format('select public.prueba_rls_com_anula_din(%L)', v_r44), v_e);
+      v := v || ' / b ' || pg_temp.prueba_rls_com_deshecho(v_jm, format('select public.prueba_rls_com_anula_com(%L)', v_r44), v_e);
+      v := v || ' / c ' || pg_temp.prueba_rls_com_deshecho(v_jm, format('select public.prueba_rls_com_anula_falsa(%L)', v_r44), v_e);
+      v := v || ' / d ' || pg_temp.prueba_rls_com_deshecho(v_jm, format(
+             'select ''anuló'' from public.inventario_anular_externa(''compras'', %L::uuid)', v_r44), v_e);
+      v := v || ' / e ' || pg_temp.prueba_rls_com_deshecho(v_jm, format(
+             'select ''anuló'' from public.inventario_anular_externa(''compras'', %L::uuid, ''Prueba RLS homónima'', ''x'')', v_r44), v_e);
+      raise exception 'deshacer' using errcode = 'PPSIM';
+    exception
+      when sqlstate 'PPSIM' then null;
+      when others then v := 'preparación ' || sqlstate || ' ' || sqlerrm;
+    end;
+    v := v || coalesce((select ' / ' || d.estado from public.inventario_documentos d where d.id = v_e), ' / sin entrada')
+         || ' ' || (select count(*) from pg_catalog.pg_proc p where p.proname = 'inventario_anular_externa');
+    v_cuadre := pg_temp.prueba_rls_com_cuadre();
+    r := r || E'\n' || case when v = 'a anuló anulado / b anuló anulado / c 42501 inventario_origen_externo publicado / d 42501 inventario_origen_externo publicado / e 42501 inventario_origen_externo publicado / publicado 1' and v_cuadre = '0/0 0/0/0/0' then 'OK      ' else 'FALLA   ' end || '24.45 variantes de la pila: externa por SQL dinámico; externa con comentarios; directa con la firma en un comentario; homónimas en public (text, uuid) y (text, uuid, text, text) → anulado ×2 / 42501 inventario_origen_externo ×3 y sigue publicado; al deshacer, publicado y una sola externa · ' || v || ' · cuadre ' || v_cuadre;
   end if;
 
   -- 24.32 Tope: emitir una orden de 500 líneas; publicar una recepción de

@@ -60,8 +60,9 @@ begin
 end $$;
 
 -- ============ 1) Llaves ============
--- Se leen en pg_constraint con el bloqueo tomado: si existe la esperada no
--- se toca, si existe otra el archivo aborta, si falta se crea
+-- Se leen en pg_constraint con el bloqueo tomado: si existe la esperada y
+-- validada no se toca, si existe otra o una NOT VALID el archivo aborta, si
+-- falta se crea
 do $$
 declare
   c record;
@@ -74,7 +75,7 @@ begin
                    ('compras_recepciones_entrada_id_fkey', 'entrada_id', 'public.inventario_documentos')) x(llave, columna, destino)
   loop
     select k.oid,
-           k.contype = 'f' and k.confrelid = c.destino and k.confdeltype = 'r'
+           k.contype = 'f' and k.convalidated and k.confrelid = c.destino and k.confdeltype = 'r'
            and k.conkey = array[(select a.attnum from pg_catalog.pg_attribute a
                                   where a.attrelid = 'public.compras_recepciones'::regclass and a.attname = c.columna)]
            and k.confkey = array[(select a.attnum from pg_catalog.pg_attribute a where a.attrelid = c.destino and a.attname = 'id')]
@@ -85,7 +86,7 @@ begin
       execute format('alter table public.compras_recepciones add constraint %I foreign key (%I) references %s (id) on delete restrict',
                      c.llave, c.columna, c.destino);
     elsif not v_bien then
-      raise exception '29b-compras-inventario: % ya existe con otra definición; revísala a mano', c.llave;
+      raise exception '29b-compras-inventario: % ya existe con otra definición o sin validar (NOT VALID); revísala a mano', c.llave;
     end if;
   end loop;
 end $$;
@@ -97,7 +98,11 @@ create index if not exists compras_recepciones_entrada_idx on public.compras_rec
 -- Con Existencias inactivo, las recepciones que lo movieron no se podrían
 -- anular y Compras seguiría publicando sin entrada sobre un inventario con
 -- historia. La desactivación la hace quien instala con su conexión
--- (PP-DEC-04): invoker basta
+-- (PP-DEC-04): invoker basta. Concurrencia: el update o el delete bloquea
+-- la fila antes de disparar este trigger, y ese bloqueo choca con el for
+-- share que compras_recepcion_cambiar toma sobre la misma fila al publicar;
+-- la consulta de abajo corre después, con una instantánea nueva (la función
+-- es volatile), y ve la recepción que esa publicación dejó. Comprobación 59
 create or replace function public.compras_inventario_desactivar_guardia()
 returns trigger language plpgsql set search_path = public, pg_temp as $$
 begin
@@ -141,10 +146,10 @@ begin
     raise exception '29b-compras-inventario: funciones que faltan, son security definer, sin search_path o ejecutables por la API: %', v;
   end if;
   if (select count(*) from pg_catalog.pg_constraint k
-       where k.conrelid = 'public.compras_recepciones'::regclass and k.contype = 'f' and k.confdeltype = 'r'
+       where k.conrelid = 'public.compras_recepciones'::regclass and k.contype = 'f' and k.convalidated and k.confdeltype = 'r'
          and ((k.conname = 'compras_recepciones_bodega_id_fkey' and k.confrelid = 'public.inventario_bodegas'::regclass)
               or (k.conname = 'compras_recepciones_entrada_id_fkey' and k.confrelid = 'public.inventario_documentos'::regclass))) <> 2 then
-    raise exception '29b-compras-inventario: faltan las llaves de la recepción hacia Existencias';
+    raise exception '29b-compras-inventario: faltan las llaves de la recepción hacia Existencias o no están validadas';
   end if;
   if not exists (select 1 from pg_catalog.pg_trigger g
                   where g.tgrelid = 'public.inventario_documentos'::regclass and g.tgname = 'inventario_externa_guardia'

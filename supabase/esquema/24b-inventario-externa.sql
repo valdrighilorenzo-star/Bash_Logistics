@@ -131,9 +131,9 @@ revoke execute on function public.inventario_anular_externa(text, uuid, text) fr
 -- ============ 2) Guarda de la anulación ============
 -- Un documento con origen distinto de manual solo pasa a anulado si la pila
 -- de llamadas (PG_CONTEXT) muestra que lo pide inventario_anular_externa de
--- public, con su firma: la sesión no puede fabricar una línea de la pila,
--- una sentencia que cite el nombre aparece entre comillas y no casa, y con
--- una homónima fuera de public no hay paso. No lee variables de sesión ni
+-- public, con su firma, en una línea de marco: la sesión no puede fabricar
+-- una línea de la pila, una sentencia o un comentario que cite el nombre no
+-- casa, y con una homónima fuera de public no hay paso. No lee variables de sesión ni
 -- tablas temporales. Solo el dueño ejecuta inventario_anular_externa, así
 -- que en la pila solo aparece bajo la definer del otro módulo. Se llama
 -- inventario_externa_guardia para ir antes de zy_estados_guardia y
@@ -150,9 +150,14 @@ begin
         using errcode = '42501', hint = 'inventario_origen_externo';
     end if;
     get diagnostics v_pila = pg_context;
-    -- Una línea de la pila que no es la primera (esta función) y que nombra
-    -- la función sin ser el texto citado de una sentencia
-    if v_pila ~ '\n[^\n"]* (public\.)?inventario_anular_externa\(text,uuid,text\) ' then
+    -- Una línea de marco de la pila que no es la primera (esta función):
+    -- empieza en la columna 0 con dos palabras («PL/pgSQL function», o
+    -- «función PL/pgSQL» con lc_messages en español), sigue con la función
+    -- y su firma exactas, sin otro esquema que public, y lleva el número de
+    -- línea. El texto de una sentencia de varias líneas se copia en la pila
+    -- tal cual: un comentario sangrado o tras «--» que nombre la función no
+    -- casa, ni una homónima con otra firma ni una con prefijo de esquema
+    if v_pila ~ '\n[^\n\t" ]+ [^\n\t" ]+ (public\.)?inventario_anular_externa\(text,uuid,text\) [^\n"]* [0-9]+ ' then
       return new;
     end if;
     raise exception 'inventario: el documento nació en otro módulo; se anula desde el documento que lo creó'
