@@ -74,6 +74,11 @@ describe('Terceros: ficha (render estático)', () => {
     expect(lector).not.toContain('Historial')
   })
 
+  it('la sección Compras solo la ve quien ve Compras', () => {
+    expect(renderEstatico(<FichaTerceroVista {...props} puedeEditar={false} esAdmin={false} verHistorial={false} />)).not.toContain('Compras')
+    expect(renderEstatico(<FichaTerceroVista {...props} puedeEditar={false} esAdmin={false} verHistorial={false} verCompras />)).toContain('Compras')
+  })
+
   it('datos: IVA sin dato y país con nombre', () => {
     const html = renderEstatico(<DatosTercero tercero={tercero} />)
     expect(html).toContain('Sin dato')

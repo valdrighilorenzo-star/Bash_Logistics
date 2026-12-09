@@ -8,11 +8,10 @@ import Resumen from '../../../components/Resumen'
 import { SkeletonLista } from '../../../components/Skeleton'
 import { useInstalacion } from '../../../context/InstalacionContext'
 import { alternarFiltro, partirFiltro } from '../../../lib/resumen'
-import { fmtCantidad } from '../../productos/lib/numeros'
 import { buscarOrdenes, contarOrdenes, listarProveedores, traducirError, type Conteos } from '../lib/datos'
 import { aParametros, filtrosActivos, ORDENES_VACIOS, ordenesDesde, type FiltroEstadoOrden, type FiltrosOrdenes } from '../lib/filtros'
 import { ESTADOS_ORDEN, nombreEstadoOrden, type OrdenDeLista } from '../lib/tipos'
-import { cuantas, dinero, Fechas, Mas, Secciones, useHoy, useLista, usePermisos } from './comun'
+import { cuantas, dinero, Fechas, Mas, Secciones, textoAvance, useHoy, useLista, usePermisos } from './comun'
 import FormOrden from './FormOrden'
 
 const PAGINA = 50
@@ -35,8 +34,6 @@ type VistaProps = {
   alNueva: () => void
   alCargarMas: () => void
 }
-
-const avance = (o: OrdenDeLista) => (o.estado === 'borrador' || o.avance === null ? '—' : `${fmtCantidad(o.avance)} %`)
 
 export function OrdenesVista(p: VistaProps) {
   const navigate = useNavigate()
@@ -154,7 +151,7 @@ export function OrdenesVista(p: VistaProps) {
                     <td className="com-codigo">{o.fecha_entrega ?? '—'}</td>
                     <td className="com-num">{dinero(o.total, o.total_moneda)}</td>
                     <td>{nombreEstadoOrden(o.estado)}</td>
-                    <td className="com-num">{avance(o)}</td>
+                    <td className="com-num">{textoAvance(o)}</td>
                   </tr>
                 ))}
               </tbody>

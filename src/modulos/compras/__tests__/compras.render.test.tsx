@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { botonesConNombre, maxUnaPrimaria, renderEstatico, sinEmojis, unH1 } from '../../../test/render'
+import { AjustesComprasVista } from '../admin/AjustesCompras'
 import { ORDENES_VACIOS, RECEPCIONES_VACIAS } from '../lib/filtros'
 import type { Impuesto, LineaOrden, LineaRecepcion, Orden, OrdenDeLista, Pendiente, ProductoDeLinea, Recepcion } from '../lib/tipos'
 import { OrdenVista, ResumenEmitir, type DatosPaginaOrden } from '../paginas/Orden'
 import { OrdenImprimibleVista } from '../paginas/OrdenImprimible'
 import { OrdenesVista } from '../paginas/Ordenes'
+import { OrdenesProveedorVista } from '../paginas/OrdenesProveedor'
 import { RecepcionVista, type DatosPaginaRecepcion } from '../paginas/Recepcion'
 import { RecepcionesVista } from '../paginas/Recepciones'
 
@@ -223,5 +225,51 @@ describe('Compras: recepciones', () => {
     reglas(html)
     expect(html).toContain('1 recepción<')
     expect(html).not.toContain('Bodega')
+  })
+})
+
+describe('Compras: Administración', () => {
+  const props = { moneda: 'COP', alEscribir: nada, alGuardar: nada, alReintentar: nada }
+
+  it('umbral en la moneda base; Guardar solo con cambios', () => {
+    const sinCambios = renderEstatico(<AjustesComprasVista {...props} texto="500000" cambiado={false} />)
+    maxUnaPrimaria(sinCambios)
+    sinEmojis(sinCambios)
+    botonesConNombre(sinCambios)
+    expect(sinCambios).toContain('Umbral de aprobación (COP)')
+    expect(sinCambios).toContain('value="500000"')
+    expect(sinCambios).toMatch(/<button[^>]*disabled=""[^>]*>Guardar</)
+    expect(renderEstatico(<AjustesComprasVista {...props} texto="" cambiado />)).not.toMatch(/<button[^>]*disabled=""/)
+  })
+
+  it('cargando, error de lectura y error del campo', () => {
+    expect(renderEstatico(<AjustesComprasVista {...props} texto={null} cambiado={false} />)).toContain('skel')
+    expect(renderEstatico(<AjustesComprasVista {...props} texto={null} cambiado={false} error="No se pudo." />)).toContain('Reintentar')
+    expect(renderEstatico(<AjustesComprasVista {...props} texto="x" cambiado errorCampo="Importe no válido." />)).toContain('Importe no válido.')
+  })
+})
+
+describe('Compras: órdenes en la ficha del proveedor', () => {
+  const props = { total: 1, alReintentar: nada, alCargarMas: nada }
+  const fila: OrdenDeLista = { ...emitida, avance: 50 }
+
+  it('cada orden enlaza a su ficha, con total, estado y recibido', () => {
+    const html = renderEstatico(<OrdenesProveedorVista {...props} ordenes={[fila]} />)
+    sinEmojis(html)
+    botonesConNombre(html)
+    for (const t of ['/compras/ordenes/o1', 'OC-00001', 'COP $ 1.190,00', 'Aprobada', '50 %', '1 orden<', 'com-tabla', 'com-tarjetas']) expect(html).toContain(t)
+    expect(html).not.toContain('Cargar más')
+  })
+
+  it('plural y Cargar más cuando faltan', () => {
+    const html = renderEstatico(<OrdenesProveedorVista {...props} total={60} ordenes={[fila]} />)
+    expect(html).toContain('60 órdenes<')
+    expect(html).toContain('Cargar más')
+  })
+
+  it('cargando, vacío y error', () => {
+    expect(renderEstatico(<OrdenesProveedorVista {...props} ordenes={null} />)).toContain('skel')
+    expect(renderEstatico(<OrdenesProveedorVista {...props} total={0} ordenes={[]} />)).toContain('Sin órdenes de compra.')
+    expect(renderEstatico(<OrdenesProveedorVista {...props} total={0} ordenes={[]} error="No se pudo." />)).toContain('Reintentar')
   })
 })

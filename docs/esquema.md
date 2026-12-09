@@ -1,6 +1,6 @@
 # Convenciones de esquema
 
-Reglas que debe cumplir toda tabla nueva de un módulo en `supabase/esquema`. Las funciones están en `00b-contrato-tabla.sql`; las vigilan `src/lib/__tests__/contrato-tabla.test.ts` (sin base de datos), las comprobaciones 15 y 16 de `verificar.sql` y la sección 16 de `supabase/pruebas/rls-simulacion.sql`. La numeración y los estados de los documentos están en `09b-numeracion.sql` y `09c-estados.sql`; los vigilan `src/lib/__tests__/numeracion-estados.test.ts`, las comprobaciones 17 y 18 y las secciones 17 y 18. La unidad y el factor de las líneas que cuentan productos están en `22-catalogo.sql` (comprobaciones 19 a 26 y sección 19). La fecha de bloqueo está en `09d-bloqueo.sql` (comprobación 29 y sección 21) y el libro de existencias en `24-inventario.sql` (comprobaciones 30 a 42 y sección 22).
+Reglas que debe cumplir toda tabla nueva de un módulo en `supabase/esquema`. Las funciones están en `00b-contrato-tabla.sql`; las vigilan `src/lib/__tests__/contrato-tabla.test.ts` (sin base de datos), las comprobaciones 15 y 16 de `verificar.sql` y la sección 16 de `supabase/pruebas/rls-simulacion.sql`. La numeración y los estados de los documentos están en `09b-numeracion.sql` y `09c-estados.sql`; los vigilan `src/lib/__tests__/numeracion-estados.test.ts`, las comprobaciones 17 y 18 y las secciones 17 y 18. La unidad y el factor de las líneas que cuentan productos están en `22-catalogo.sql` (comprobaciones 19 a 26 y sección 19). La fecha de bloqueo está en `09d-bloqueo.sql` (comprobación 29 y sección 21) y el libro de existencias en `24-inventario.sql` (comprobaciones 30 a 42 y sección 22). Los totales de un documento y los puentes entre módulos nacen con Compras: `29-compras.sql`, `24b-inventario-externa.sql` y `29b-compras-inventario.sql` (comprobaciones 50 a 60 y sección 24).
 
 ## Contrato base de tabla (PP-DEC-23)
 
@@ -145,6 +145,81 @@ La función (`25-terceros.sql`, solo la ejecuta el dueño) añade lo que falte, 
 - La publicación que quiera llevar los datos del día refresca la copia antes de `aplicar_transicion`.
 - Una sola referencia por tabla, con la columna `tercero_id`.
 - El rol de cliente o proveedor lo asegura la función `security definer` que publica el documento, con `terceros_rol_asegurar(tercero, rol)`.
+
+## Totales e impuestos de un documento
+
+Los totales de un documento los calcula la base. Hoy los tiene la orden de compra (diseño en `docs/modulos/compras.md`, sección 5); Ventas y Facturación siguen la misma regla. Todo importe usa `round` de Postgres (la mitad, lejos de cero) y la moneda base.
+
+| Qué | Cálculo |
+|---|---|
+| Subtotal de la línea | `round(cantidad × precio_unitario, 2)`, en la unidad de la línea |
+| Base de una clase | suma de los subtotales de las líneas con la misma clase de impuesto y porcentaje |
+| Valor de una clase | `round(base × porcentaje / 100, 2)` |
+| Subtotal del documento | suma de los subtotales de las líneas |
+| Impuestos del documento | suma de los valores del desglose |
+| Total | subtotal más impuestos |
+
+- Dos decimales, aunque `importe` guarde cuatro.
+- El impuesto se calcula por clase, no por línea: el redondeo no se acumula y el total coincide con la forma usual de la factura.
+- Una clase exenta o excluida aparece en el desglose con su base y valor 0.
+- El tipo de la clase (`iva`, `inc`, `otro`) solo se copia: todas se calculan como porcentaje sobre la base.
+- Una sola definición del cálculo, `compras_orden_desglose` (invoker): la usan la pantalla en borrador y la emisión. `src/modulos/compras/lib/totales.ts` es solo la vista previa de la línea que se escribe.
+- Los totales se congelan al salir de borrador, en la cabecera y en una tabla de desglose (`compras_ordenes_impuestos`) que la API no escribe. Volver a borrador los borra. No los mantiene un trigger.
+
+### Umbral de aprobación
+
+- Vive en `instalacion.ajustes.compras.umbral_aprobacion` como número JSON; lo cambia un administrador en Administración → Compras, y la pantalla no guarda sobre una fila de `instalacion` que cambió desde que la leyó.
+- Se compara con el total, impuestos incluidos, y es estricto: un total igual al umbral no pasa por aprobación.
+- Clave ausente o `null`: sin aprobación por monto. Cualquier otra cosa que no sea un número entre 0 y el máximo de `importe` (un texto, un negativo) falla cerrado: umbral 0.
+- Se copia en la orden al emitir: cambiarlo después no mueve las órdenes ya emitidas.
+
+## Puentes entre módulos
+
+Un puente es un archivo de esquema que solo tiene sentido con dos módulos activos. Ningún módulo nombra en su propio archivo las tablas de otro del que no depende (`depende`): lo que los une va en el puente.
+
+### Declaración
+
+El módulo de número mayor de la pareja lo declara en `src/lib/modulos.ts`, una sola vez:
+
+```ts
+integra: ['inventario'],
+puentes: { inventario: ['29b-compras-inventario.sql'] },
+```
+
+La clave está en `integra`; cada archivo empieza por el número del módulo que lo declara seguido de una letra, y una corrección del puente se suma a la lista (si no, el instalador la tomaría por corrección del módulo y la aplicaría sin el otro). Lo vigila `modulos.test.ts`.
+
+### Cómo lo aplica el instalador
+
+- `modulos.mjs --activar X` aplica los archivos de X sin los puentes y después, por cada pareja de X que queda activa: las correcciones pendientes del otro módulo y los archivos de puente. Si algo falla, X no se marca activo; repetir la orden lo reintenta.
+- `--activar`, `--desactivar` y `--limites` toman un bloqueo asesor de sesión antes de leer qué está activo; la segunda orden simultánea sale sin cambiar nada. El archivo de puente toma además el suyo, con otra clave, dentro de su transacción.
+- `--listar` muestra los puentes pendientes. La comprobación 58 detecta los dos módulos activos con el puente sin aplicar.
+- Desactivar un módulo no quita el puente. Si desactivarlo dejaría documentos del otro sin poder anularse, el puente lo impide con una guarda sobre `modulos_instalacion`.
+- El código que necesita el puente falla cerrado si falta (`compras_puente_pendiente`).
+
+| Caso (Compras y Existencias) | Qué pasa |
+|---|---|
+| Solo Compras | Se aplica `29`, no `29b`: las recepciones solo cambian lo recibido |
+| Existencias primero | `--activar compras` aplica `29`, `24b` si faltaba y `29b` |
+| Compras primero | `--activar inventario` aplica `24`, `24b` y `29b` |
+| Existencias instalado pero inactivo | El puente espera a que se reactive con `--activar inventario` |
+| Desactivar Existencias con recepciones publicadas que lo movieron | Falla (`compras_existencias_vinculadas`) y nada cambia |
+| Desactivar Existencias sin ellas | Se desactiva; desde ahí las recepciones solo cambian lo recibido |
+
+Las recepciones publicadas con Existencias inactivo no entran al activarlo.
+
+### Interfaz externa de Existencias
+
+Otro módulo mueve existencias solo con las dos funciones de `24b-inventario-externa.sql`; no escribe en sus tablas.
+
+```text
+inventario_entrada_externa(origen, origen_id, bodega, fecha, lineas jsonb, referencia) returns uuid
+inventario_anular_externa(origen, origen_id, motivo) returns void
+```
+
+- `origen` es `compras` o `ventas`. La entrada es idempotente por `(origen, origen_id)`: repetirla devuelve el documento ya publicado.
+- Pasan por `inventario_aplicar`: la misma fecha de bloqueo, los mismos bloqueos, la misma serie y la transición, que exige `publicar_inventario` a la sesión.
+- Son `security invoker` y solo del dueño: las llama la función `security definer` del otro módulo, que ya comprobó su permiso. Ningún rol de la API las ejecuta.
+- **Guarda.** El trigger `inventario_externa_guardia` impide anular un documento con `origen` distinto de `manual` si la pila de llamadas (`PG_CONTEXT`) no muestra `inventario_anular_externa` de `public` con su firma; con una función del mismo nombre en otro esquema no hay paso. No lee variables de sesión ni tablas temporales: la sesión no tiene ninguna marca que fijar. Así un documento nacido en otro módulo se anula solo desde él.
 
 ## Funciones exentas del freno de auditoría
 

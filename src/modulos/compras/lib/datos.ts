@@ -1,4 +1,5 @@
 import { esLlaveRepetida, filaInsertada, filaYaCreada, type Equivalencias } from '../../../lib/altas'
+import { logAction } from '../../../lib/audit'
 import { supabase } from '../../../lib/supabase'
 import { aMicro } from '../../inventario/lib/cantidades'
 import { filtroNumeroOReferencia } from '../../inventario/lib/filtros'
@@ -98,6 +99,31 @@ export async function leerUmbralVigente(): Promise<number | null> {
   if (error) throw error
   const ajustes = (data as { ajustes?: { compras?: { umbral_aprobacion?: unknown } } } | null)?.ajustes
   return leerUmbral(ajustes?.compras?.umbral_aprobacion)
+}
+
+type Ajustes = Record<string, unknown> & { compras?: Record<string, unknown> }
+export type AjusteUmbral = { umbral: number | null; ajustes: Ajustes; updated_at: string }
+
+/** El umbral con los ajustes y la marca que hacen falta para guardarlo. */
+export async function leerAjusteUmbral(): Promise<AjusteUmbral> {
+  const { data, error } = await supabase.from('instalacion').select('ajustes, updated_at').eq('id', 1).single()
+  if (error) throw error
+  const fila = data as { ajustes: Ajustes | null; updated_at: string }
+  const ajustes = fila.ajustes ?? {}
+  return { umbral: leerUmbral(ajustes.compras?.umbral_aprobacion), ajustes, updated_at: fila.updated_at }
+}
+
+/** Con la marca updated_at leída: si la instalación cambió, es un conflicto (BL-09). */
+export async function guardarUmbral(leido: AjusteUmbral, umbral: number | null): Promise<void> {
+  const { data, error } = await supabase
+    .from('instalacion')
+    .update({ ajustes: { ...leido.ajustes, compras: { ...leido.ajustes.compras, umbral_aprobacion: umbral } } })
+    .eq('id', 1)
+    .eq('updated_at', leido.updated_at)
+    .select('id')
+  if (error) throw error
+  if (!data || data.length === 0) throw new Conflicto()
+  void logAction('compras.ajustes', umbral === null ? 'Quitó el umbral de aprobación' : 'Cambió el umbral de aprobación', 'instalacion', '1')
 }
 
 export type DatosOrden = {

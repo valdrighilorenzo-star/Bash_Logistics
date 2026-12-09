@@ -12,7 +12,7 @@ import type { Bodega } from '../../inventario/lib/tipos'
 import { fmtCantidad } from '../../productos/lib/numeros'
 import type { Unidad } from '../../productos/lib/tipos'
 import { traducirError } from '../lib/errores'
-import type { Impuesto, Numero } from '../lib/tipos'
+import type { Impuesto, Numero, OrdenDeLista } from '../lib/tipos'
 
 // Piezas compartidas por las pantallas de Compras.
 
@@ -52,6 +52,8 @@ export function precio(importe: Numero | null, moneda: string | null): string {
 
 export const cuantas = (n: number, una: string, varias: string) => `${n.toLocaleString('es-CO')} ${n === 1 ? una : varias}`
 export const plazo = (dias: number | null) => (dias === null ? '—' : cuantas(dias, 'día', 'días'))
+/** Lo recibido de una orden de la lista; un borrador no ha recibido nada. */
+export const textoAvance = (o: OrdenDeLista) => (o.estado === 'borrador' || o.avance === null ? '—' : `${fmtCantidad(o.avance)} %`)
 
 /** Hoy en la zona horaria de la instalación (AAAA-MM-DD). */
 export function useHoy(): string {

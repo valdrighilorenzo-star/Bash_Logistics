@@ -56,3 +56,14 @@ El código, la interfaz y los documentos usan el término canónico. La columna 
 | Contacto (del tercero) | Persona a quien se llama o escribe en nombre del tercero | contacto del CRM (es otra tabla) |
 | Vínculo | Relación uno a uno entre un tercero y una cuenta del CRM | sincronización, enlace (en el código) |
 | Condición de pago | Plazo en días para pagar; 0 es contado | crédito, plazo (en el código) |
+| Orden de compra | Documento con que la empresa pide productos a un proveedor | pedido de compra (en el código), OC suelto en pantalla |
+| Emitir | Sacar una orden de borrador: le da número, calcula totales y decide la aprobación | publicar (para la orden), enviar |
+| Aprobar | Autorizar una orden por aprobar | autorizar (en el código), firmar |
+| Devolver | Regresar una orden por aprobar a borrador con un motivo | rechazar (en el código) |
+| Autoaprobación | Aprobación de quien creó, editó o emitió la orden, admitida solo si no hay otro aprobador que no sea autor | — |
+| Umbral de aprobación | Total por encima del cual una orden necesita aprobación | tope, límite (en el código) |
+| Recepción | Documento con lo que llegó de una orden | entrada (es de Existencias), remisión (es del proveedor) |
+| Pendiente | Lo pedido menos lo recibido en recepciones publicadas | saldo (es de Existencias) |
+| Cerrar | Dar por terminada una orden recibida o recibida en parte; lo pendiente no llegará | cancelar, finalizar |
+| Desglose de impuestos | Base y valor por clase de impuesto de una orden | liquidación |
+| Puente | Archivo de esquema que une dos módulos y el instalador aplica cuando los dos están activos | integración (en el código) |

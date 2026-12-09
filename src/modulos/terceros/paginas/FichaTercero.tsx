@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import CabeceraPagina from '../../../components/CabeceraPagina'
 import ErrorCarga from '../../../components/ErrorCarga'
@@ -10,7 +10,7 @@ import { useAvisos } from '../../../context/AvisosContext'
 import { useInstalacion } from '../../../context/InstalacionContext'
 import { useConfirmar } from '../../../lib/confirmar'
 import { formatearDocumento, TIPOS_DOCUMENTO } from '../../../lib/documento'
-import { modulosVisibles } from '../../../lib/modulos'
+import { puedeVerModulo } from '../../../lib/modulos'
 import { leerPersonas, type Persona } from '../../productos/lib/datos'
 import { esUuid } from '../../productos/lib/filtros'
 import { fmtFechaHora } from '../../productos/lib/vistas'
@@ -24,13 +24,17 @@ import RolesTercero from './RolesTercero'
 const ID_BASE = 'ter-ficha'
 const NO_EXISTE = 'El tercero no existe o no tienes acceso.'
 
-export type PestanaFicha = 'datos' | 'roles' | 'contactos' | 'historial'
+// La trae Compras: solo se descarga al abrir su pestaña
+const OrdenesProveedor = lazy(() => import('../../compras/paginas/OrdenesProveedor'))
 
-// El historial solo lo lee quien ve Terceros (3.2)
-export const pestanasFicha = (verHistorial: boolean): Pestana<PestanaFicha>[] => [
+export type PestanaFicha = 'datos' | 'roles' | 'contactos' | 'compras' | 'historial'
+
+// El historial solo lo lee quien ve Terceros (3.2); las órdenes, quien ve Compras
+export const pestanasFicha = (verHistorial: boolean, verCompras = false): Pestana<PestanaFicha>[] => [
   { id: 'datos', label: 'Datos' },
   { id: 'roles', label: 'Roles' },
   { id: 'contactos', label: 'Contactos' },
+  ...(verCompras ? [{ id: 'compras' as const, label: 'Compras' }] : []),
   ...(verHistorial ? [{ id: 'historial' as const, label: 'Historial' }] : []),
 ]
 
@@ -160,6 +164,7 @@ type VistaProps = {
   puedeEditar: boolean
   esAdmin: boolean
   verHistorial: boolean
+  verCompras?: boolean
   alCambiar: (p: PestanaFicha) => void
   alEditar: () => void
   alArchivar: () => void
@@ -196,7 +201,7 @@ export function FichaTerceroVista(p: VistaProps) {
       <CabeceraPagina
         titulo={t.nombre}
         sufijo={`${formatearDocumento(t.tipo_documento, t.numero_documento, t.digito_verificacion)}${t.archivado_en ? ' · archivado' : ''}`}
-        pestanas={<Pestanas pestanas={pestanasFicha(p.verHistorial)} activa={p.activa} onCambiar={p.alCambiar} etiqueta="Secciones del tercero" idBase={ID_BASE} />}
+        pestanas={<Pestanas pestanas={pestanasFicha(p.verHistorial, p.verCompras)} activa={p.activa} onCambiar={p.alCambiar} etiqueta="Secciones del tercero" idBase={ID_BASE} />}
       >
         <Link to="/terceros" className="btn-ghost">
           Terceros
@@ -237,8 +242,9 @@ function Ficha({ id }: { id: string }) {
   const [editando, setEditando] = useState(false)
   const puedeEditar = hasPerm('edit_terceros')
   const { activos } = useInstalacion()
-  // Módulo activo y con app_terceros, la misma regla del menú
-  const verHistorial = modulosVisibles(profile?.roles ?? null, profile?.permissions ?? null, activos).some((m) => m.slug === 'terceros')
+  // Módulo activo y con su permiso app_, la misma regla del menú
+  const verHistorial = puedeVerModulo('terceros', profile?.roles ?? null, profile?.permissions ?? null, activos)
+  const verCompras = puedeVerModulo('compras', profile?.roles ?? null, profile?.permissions ?? null, activos)
 
   const recargar = useCallback(
     () =>
@@ -285,7 +291,13 @@ function Ficha({ id }: { id: string }) {
     if (activa === 'datos') panel = <DatosTercero tercero={tercero} />
     else if (activa === 'roles') panel = <RolesTercero terceroId={tercero.id} puedeEditar={puedeEditar} />
     else if (activa === 'contactos') panel = <ContactosTercero terceroId={tercero.id} puedeEditar={puedeEditar} />
-    else panel = <Historial tercero={tercero} />
+    else if (activa === 'compras') {
+      panel = verCompras && (
+        <Suspense fallback={<SkeletonLineas n={3} />}>
+          <OrdenesProveedor terceroId={tercero.id} />
+        </Suspense>
+      )
+    } else panel = <Historial tercero={tercero} />
   }
 
   return (
@@ -297,6 +309,7 @@ function Ficha({ id }: { id: string }) {
         puedeEditar={puedeEditar}
         esAdmin={!!profile?.roles.includes('admin')}
         verHistorial={verHistorial}
+        verCompras={verCompras}
         alCambiar={setActiva}
         alEditar={() => setEditando(true)}
         alArchivar={archivar}

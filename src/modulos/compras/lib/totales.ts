@@ -4,6 +4,7 @@
 // Postgres (la mitad, lejos de cero).
 
 import { aMicro, deMicro } from '../../inventario/lib/cantidades'
+import { leerDecimal } from '../../productos/lib/numeros'
 import type { Numero } from './tipos'
 
 /** División entera redondeando la mitad lejos de cero (divisor positivo). */
@@ -65,6 +66,19 @@ export function totales(clases: { base: Numero; valor: Numero }[]): Totales {
 export function leerUmbral(valor: unknown): number | null {
   if (valor === null || valor === undefined) return null
   return typeof valor === 'number' && valor >= 0 && valor < 1e14 ? valor : 0
+}
+
+/**
+ * Lo escrito en Administración: vacío es sin umbral. Solo sale un número que la
+ * base lea tal cual (de 0 al máximo de importe, con hasta 4 decimales).
+ */
+export function umbralDeCampo(texto: string): { umbral: number | null } | { error: string } {
+  if (!texto.trim()) return { umbral: null }
+  const s = leerDecimal(texto, ',')
+  if (s === null || s.startsWith('-') || (s.split('.')[1] ?? '').length > 4 || Number(s) >= 1e14) {
+    return { error: 'Escribe un importe de cero o más, con hasta 4 decimales.' }
+  }
+  return { umbral: Number(s) }
 }
 
 /** Estrictamente mayor: un total igual al umbral no pasa por aprobación. */

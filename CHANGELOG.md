@@ -37,6 +37,10 @@ Formato: cada commit a `main` es un Paso `Mayor.Fase.Paso — descripción`. La 
 - 0.7.27 — Herramientas internas del proyecto.
 - 0.7.27b — Herramientas internas del proyecto.
 - 0.7.27c — Herramientas internas del proyecto.
+- 0.7.28 — Compras: el módulo ya se puede usar. Órdenes de compra a un proveedor con líneas de producto, precio sin IVA, impuesto por clase y totales; emitir (con aprobación si el total supera el umbral de la instalación), aprobar, devolver, anular, duplicar e imprimir. Recepciones contra una orden aprobada, por partes; al publicarlas, si Existencias está activo, la mercancía entra a la bodega con el precio de la orden como costo.
+- 0.7.29 — Interfaz: las preguntas antes de borrar, quitar o revocar se hacen en una ventana propia de la aplicación, con el botón de la acción en rojo y Cancelar enfocado, en lugar de la ventana del navegador.
+- 0.7.30 — Seguridad: el tope de actividad por persona ya no se puede eludir con funciones que mencionen en un comentario a las que están exentas.
+- 0.7.31 — Compras y Administración: pestaña Compras en Administración para fijar el umbral de aprobación, y pestaña Compras en la ficha de un tercero con sus órdenes.
 
 ## 0.2 — CRM nativo (2026-11-09)
 

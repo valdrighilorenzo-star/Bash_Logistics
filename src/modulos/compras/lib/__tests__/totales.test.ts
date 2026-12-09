@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { desglose, leerUmbral, quedaPorAprobar, subtotalLinea, totales } from '../totales'
+import { desglose, leerUmbral, quedaPorAprobar, subtotalLinea, totales, umbralDeCampo } from '../totales'
 
 // Ejemplo de la sección 5.2 de docs/modulos/compras.md
 const lineas = [
@@ -51,5 +51,13 @@ describe('totales de una orden', () => {
     expect(quedaPorAprobar('500', 500)).toBe(false)
     expect(quedaPorAprobar('500.01', 500)).toBe(true)
     expect(quedaPorAprobar('500', null)).toBe(false)
+  })
+
+  it('umbral escrito en Administración: vacío es sin umbral; solo importes de cero o más', () => {
+    expect(umbralDeCampo('  ')).toEqual({ umbral: null })
+    expect(umbralDeCampo('0')).toEqual({ umbral: 0 })
+    expect(umbralDeCampo('1.500.000,50')).toEqual({ umbral: 1500000.5 })
+    // Lo que la base leería como ilegible (umbral 0) no se guarda
+    for (const t of ['-1', 'abc', '1,23456', '100000000000000', '99999999999999,9999']) expect(umbralDeCampo(t), t).toHaveProperty('error')
   })
 })
