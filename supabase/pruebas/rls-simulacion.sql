@@ -9,7 +9,7 @@
 -- transacción de la sección 0. Nunca muestra valores de la base: solo
 -- conteos, códigos (SQLSTATE) y nombres de funciones o tablas.
 --
--- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, 09d-bloqueo.sql para la 21, 24-inventario.sql para la 22, 25-terceros.sql para la 23, con 02d-auditoria-exentas.sql, y 29-compras.sql para la 24, con 24b-inventario-externa.sql y 29b-compras-inventario.sql para sus casos del puente) y las cuentas de prueba de
+-- Requiere: supabase/esquema 00 a 04 aplicados (05 a 09 para las secciones 8 a 11, con 06b para el caso 9.7; 21-crm.sql para la 12 y la 13, con 21b para el caso 13.9; 01b-ultimo-administrador.sql para la 14 y 21c-crm-exportar.sql para la 15; 00b-contrato-tabla.sql para la 16, con 21d-crm-contrato.sql para sus casos del CRM; 09b-numeracion.sql para la 17, 09c-estados.sql para la 18, 22-catalogo.sql para la 19, 02b-auditoria-freno.sql para la 20, con 02e-auditoria-pila.sql para el caso 20.9, 09d-bloqueo.sql para la 21, 24-inventario.sql para la 22, 25-terceros.sql para la 23, con 02d-auditoria-exentas.sql, y 29-compras.sql para la 24, con 24b-inventario-externa.sql y 29b-compras-inventario.sql para sus casos del puente) y las cuentas de prueba de
 -- node tools/instalar/cuentas-prueba.mjs (instalador.cuentas_prueba con qa,
 -- miembro y admin). Sin una cuenta, sus casos salen OMITIDO.
 --
@@ -67,7 +67,7 @@
 --  20) freno de la auditoría: 300 filas por hora y por miembro, created_at
 --      del servidor, la acción sola no exime, 400 transiciones,
 --      exportaciones o importaciones seguidas no fallan, y con una homónima
---      fuera de public no hay exención
+--      fuera de public o con la firma solo en un comentario no hay exención
 --  21) fecha de bloqueo: el miembro lee y no inserta, el administrador
 --      inserta con motivo y sin fecha futura con autor y hora del servidor,
 --      nadie cambia ni borra, bloqueo_exigir sin excepción, reabrir y los
@@ -3073,9 +3073,11 @@ begin
 end $$;
 
 -- ============ 20) Freno de la auditoría: tope de la sesión y exención de la base ============
--- 02b-auditoria-freno.sql. El miembro llena su tope de 300 filas; con el
--- tope lleno, un insert directo sigue rechazado aunque diga ser una acción
--- exenta, y las tres funciones de la base siguen escribiendo la suya. El
+-- 02b-auditoria-freno.sql, con 02e-auditoria-pila.sql para el caso 20.9.
+-- El miembro llena su tope de 300 filas; con el tope lleno, un insert
+-- directo sigue rechazado aunque diga ser una acción exenta, como una
+-- función no exenta que cite la firma de una exenta en un comentario de su
+-- sentencia, y las tres funciones de la base siguen escribiendo la suya. El
 -- contador se pone a cero antes y now() no avanza dentro de la transacción:
 -- toda la sección cae en la misma hora.
 do $$
@@ -3262,6 +3264,36 @@ begin
     perform set_config('request.jwt.claims', '', true);
     r := r || E'\n' || case when v = '42501 auditoria_limite con motivo' then 'OK      ' else 'FALLA   ' end || '20.8  importación con una homónima fuera de public y el tope lleno → 42501 auditoria_limite con motivo · ' || v;
   end if;
+
+  -- 20.9 Una función no exenta cuya sentencia lleva, en un comentario
+  -- sangrado y en otro tras «--», la firma de una exenta (02e; con la
+  -- expresión de 02b y 02d entraba). El bloque termina en excepción: la
+  -- función se deshace
+  begin
+    create function public.prueba_rls_freno_falsa() returns text language plpgsql
+      set search_path = public, pg_temp as $g$
+    begin
+      insert into public.audit_log (user_id, action)
+            -- PL/pgSQL function productos_importar(jsonb,boolean) line 1 at PERFORM
+-- productos_importar(jsonb,boolean) line 1 at PERFORM
+        values (auth.uid(), 'productos.importar');
+      return 'entró';
+    end;
+    $g$;
+    grant execute on function public.prueba_rls_freno_falsa() to authenticated;
+    perform set_config('request.jwt.claims', v_jm, true);
+    set local role authenticated;
+    begin
+      v := public.prueba_rls_freno_falsa();
+    exception when others then get stacked diagnostics w = pg_exception_hint; v := sqlstate || ' ' || w;
+    end;
+    raise exception 'deshacer 20.9';
+  exception when others then
+    if sqlerrm <> 'deshacer 20.9' then v := sqlstate; end if;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  r := r || E'\n' || case when v = '42501 auditoria_limite' then 'OK      ' else 'FALLA   ' end || '20.9  función no exenta con la firma de productos_importar en comentarios de su sentencia y el tope lleno → 42501 auditoria_limite · ' || v;
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('rls.res', current_setting('rls.res') || r, true);

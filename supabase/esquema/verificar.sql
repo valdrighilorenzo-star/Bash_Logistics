@@ -426,8 +426,10 @@ resumen_27 as (
 ),
 -- 28: una homónima fuera de public de una función exenta del freno de la
 -- auditoría le quita la exención. La lista se saca del cuerpo vigente de
--- audit_log_freno() (02b-auditoria-freno.sql o la que la redefina, como
--- 02d-auditoria-exentas.sql): cada «then '<función>\(»
+-- audit_log_freno() (02b-auditoria-freno.sql o la que la redefina; la
+-- vigente es la de 02e-auditoria-pila.sql): cada «then '<función>\(». Y
+-- el cuerpo vigente exime solo con la línea de marco de la pila (02e), no
+-- con la expresión de 02b y 02d, que casa con un comentario sangrado
 homonimas_28 as (
   select n.nspname || '.' || p.proname as motivo
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -435,6 +437,12 @@ homonimas_28 as (
     and p.proname in (select m[1]
                         from pg_proc f, regexp_matches(f.prosrc, 'then ''([a-z_]+)\\\(', 'g') as m
                        where f.oid = to_regprocedure('public.audit_log_freno()'))
+  union all
+  select 'audit_log_freno exime sin la línea real de la pila (falta 02e-auditoria-pila.sql)'
+  from pg_proc f
+  where f.oid = to_regprocedure('public.audit_log_freno()')
+    and (position('v_pila ~ (''\n[^\n\t" ]+ [^\n\t" ]+ (public\.)?'' || v_firma || '' [^\n"]* [0-9]+ '')' in f.prosrc) = 0
+         or position('''\n[^\n"]* (public\.)?''' in f.prosrc) > 0)
 ),
 -- 29: fecha de bloqueo (09d-bloqueo.sql): historial que la API solo lee e
 -- inserta por columna (authenticated), con RLS y exigir_mfa, su sello y sus
@@ -1520,7 +1528,7 @@ select orden, comprobacion, estado, detalle from (
          else coalesce((select string_agg(motivo, ', ' order by motivo) from resumen_27), '') end
   union all
   select 28,
-    'funciones exentas del freno de la auditoría sin homónimas fuera de public',
+    'funciones exentas del freno de la auditoría sin homónimas fuera de public y exención por la línea real de la pila',
     case when (select count(*) from homonimas_28) = 0 then 'OK' else 'DIFIERE' end,
     coalesce((select string_agg(motivo, ', ' order by motivo) from homonimas_28), '')
   union all

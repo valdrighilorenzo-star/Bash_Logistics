@@ -1099,7 +1099,7 @@ describe('esquema: 21c-crm-exportar (BL-12)', () => {
 describe('esquema: 02b-auditoria-freno', () => {
   const sql = archivos.find((x) => x.nombre === '02b-auditoria-freno.sql')!.sql
   // La lista vigente es la de la última definición de audit_log_freno() entre
-  // 02b y los archivos del núcleo que la redefinen (02d)
+  // 02b y los archivos del núcleo que la redefinen (02d y 02e)
   const definiciones = archivos
     .filter((x) => /^02[a-z]-/.test(x.nombre))
     .flatMap((x) => [...x.sql.matchAll(/create\s+or\s+replace\s+function\s+public\.audit_log_freno\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/gi)].map((m) => m[1]))
@@ -1122,7 +1122,7 @@ describe('esquema: 02b-auditoria-freno', () => {
     expect(exentas.map((e) => e.accion)).toEqual(['estados.transicion', 'crm.exportar', 'productos.importar', 'terceros.importar', 'terceros.exportar'])
     expect(cuerpo).toMatch(/get diagnostics v_pila = pg_context;/)
     expect(cuerpo.match(/return new;/g)?.length).toBe(3)
-    expect(cuerpo).toMatch(/if v_pila ~ \([^\n]*\|\| v_firma \|\| ' '\) then\s+return new;/)
+    expect(cuerpo).toMatch(/elsif v_pila ~ \('\\n\[\^\\n\\t" \]\+ \[\^\\n\\t" \]\+ \(public\\\.\)\?' \|\| v_firma \|\| ' \[\^\\n"\]\* \[0-9\]\+ '\) then\s+return new;/)
   })
 
   it('con una homónima fuera de public no hay exención, y verificar.sql vigila las funciones de la lista vigente', () => {
@@ -1157,7 +1157,10 @@ describe('esquema: 02b-auditoria-freno', () => {
     const sim = readFileSync(fileURLToPath(new URL('../../../supabase/pruebas/rls-simulacion.sql', import.meta.url)), 'utf8').replace(/\r\n?/g, '\n')
     const s20 = sim.split(/\n(?=-- ============ )/).find((b) => b.startsWith('-- ============ 20) '))!
     expect(s20).toContain('OMITIDO 20    freno de la auditoría · falta 02b-auditoria-freno.sql')
-    for (let n = 1; n <= 8; n++) expect(s20, `20.${n}`).toContain(`'20.${n}  `)
+    for (let n = 1; n <= 9; n++) expect(s20, `20.${n}`).toContain(`'20.${n}  `)
+    // 20.9: comentario sangrado y otro en la columna 0 dentro de la sentencia
+    expect(s20).toMatch(/insert into public\.audit_log \(user_id, action\)\n {6,}-- PL\/pgSQL function productos_importar\(jsonb,boolean\) line 1 at PERFORM\n-- productos_importar\(jsonb,boolean\) line 1 at PERFORM\n {2,}values \(auth\.uid\(\), 'productos\.importar'\);/)
+    expect(s20).toContain("case when v = '42501 auditoria_limite' then 'OK      ' else 'FALLA   ' end || '20.9  ")
     expect(s20).toContain('for i in 1..300 loop')
     expect(s20).toContain('for i in 1..200 loop')
     expect(s20.match(/for i in 1\.\.400 loop/g)?.length).toBe(2)
@@ -1376,6 +1379,65 @@ describe('esquema: 02d-auditoria-exentas', () => {
     for (const accion of ['estados.transicion', 'crm.exportar', 'productos.importar', 'terceros.importar', 'terceros.exportar']) {
       expect(verif, accion).toContain(`('${accion}', '`)
     }
+  })
+})
+
+describe('esquema: 02e-auditoria-pila', () => {
+  const de = (nombre: string) => archivos.find((x) => x.nombre === nombre)!
+  const cuerpoDe = (sql: string) => /function\s+public\.audit_log_freno\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(sql)![1]
+  const { sql, texto } = de('02e-auditoria-pila.sql')
+  const deteccion = /^ +elsif v_pila ~ [^\n]*$/m
+  // La expresión de la guarda de 24b, con la firma de la exenta en lugar de
+  // la de inventario_anular_externa
+  const guarda24b = /v_pila ~ '(\\n[^']*?)inventario_anular_externa\\\(text,uuid,text\\\)([^']*)'/.exec(de('24b-inventario-externa.sql').sql)!
+  const linea = (firma: string) => new RegExp(guarda24b[1] + firma + guarda24b[2])
+
+  it('va después de 02d, exige 02d y redefine solo audit_log_freno', () => {
+    const nombres = archivos.map((x) => x.nombre)
+    expect(nombres.indexOf('02e-auditoria-pila.sql')).toBe(nombres.indexOf('02d-auditoria-exentas.sql') + 1)
+    const bloque0 = sql.slice(0, sql.indexOf('end $$;'))
+    expect(bloque0).toContain("raise exception '02e-auditoria-pila detenido: falta 02d-auditoria-exentas.sql'")
+    expect(funciones(sql).map((f) => f.nombre)).toEqual(['audit_log_freno'])
+  })
+
+  it('el cuerpo es el de 02d idéntico salvo la detección de la pila', () => {
+    // Sin la línea de la detección ni las que dejan vacías los comentarios
+    const sinDeteccion = (c: string) => c.replace(deteccion, '').split('\n').filter((l) => l.trim()).join('\n')
+    expect(sinDeteccion(cuerpoDe(sql))).toBe(sinDeteccion(cuerpoDe(de('02d-auditoria-exentas.sql').sql)))
+    expect(guarda24b[1]).toMatch(/\(public\\\.\)\?$/)
+    expect(cuerpoDe(sql).match(deteccion)![0].trim()).toBe(`elsif v_pila ~ ('${guarda24b[1]}' || v_firma || '${guarda24b[2]}') then`)
+  })
+
+  it('la expresión acepta la línea de marco en inglés y en español, y no un comentario de la sentencia', () => {
+    const firma = 'productos_importar\\(jsonb,boolean\\)'
+    const marco = 'PL/pgSQL function audit_log_freno() line 22 at GET DIAGNOSTICS\nSQL statement "insert into public.audit_log (user_id, action)\n  values (1)"\n'
+    const en = marco + 'PL/pgSQL function productos_importar(jsonb,boolean) line 40 at SQL statement\nPL/pgSQL function inline_code_block line 5 at PERFORM'
+    const es = marco + 'función PL/pgSQL public.productos_importar(jsonb,boolean) en la línea 40 en sentencia SQL'
+    const falsa = 'PL/pgSQL function audit_log_freno() line 22 at GET DIAGNOSTICS\nSQL statement "insert into public.audit_log (user_id, action)\n' +
+      '      -- PL/pgSQL function productos_importar(jsonb,boolean) line 1 at PERFORM\n' +
+      '-- productos_importar(jsonb,boolean) line 1 at PERFORM\n' +
+      "  values (auth.uid(), 'productos.importar')\"\nPL/pgSQL function prueba_rls_freno_falsa() line 3 at SQL statement"
+    const otraFirma = en.replace('productos_importar(jsonb,boolean)', 'productos_importar(jsonb)')
+    const otroEsquema = en.replace('function productos_importar', 'function otro.productos_importar')
+    expect([en, es, falsa, otraFirma, otroEsquema].map((p) => linea(firma).test(p))).toEqual([true, true, false, false, false])
+    // La expresión de 02b y 02d casaba con el comentario sangrado
+    expect(new RegExp('\\n[^\\n"]* (public\\.)?' + firma + ' ').test(falsa)).toBe(true)
+  })
+
+  it('su verificación comprueba las cinco acciones, la expresión y su efecto', () => {
+    const verif = texto.slice(texto.lastIndexOf('do $$'))
+    for (const accion of ['estados.transicion', 'crm.exportar', 'productos.importar', 'terceros.importar', 'terceros.exportar']) {
+      expect(verif, accion).toContain(`('${accion}', '`)
+    }
+    expect(verif).toContain("raise exception '02e-auditoria-pila: la exención no exige la línea real de la pila'")
+    expect(verif).toContain("raise exception '02e-auditoria-pila: la expresión de la pila no distingue una línea de marco de un comentario'")
+  })
+
+  it('la 28 de verificar.sql exige la expresión de 02e en el cuerpo vigente', () => {
+    const verificar = readFileSync(CARPETA + 'verificar.sql', 'utf8')
+    const h28 = /homonimas_28 as \(([\s\S]*?)\n\),/.exec(verificar)![1]
+    expect(h28).toContain("'audit_log_freno exime sin la línea real de la pila (falta 02e-auditoria-pila.sql)'")
+    expect(h28).toContain(`v_pila ~ (''${guarda24b[1]}'' || v_firma || ''${guarda24b[2]}'')`)
   })
 })
 

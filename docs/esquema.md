@@ -148,7 +148,7 @@ La función (`25-terceros.sql`, solo la ejecuta el dueño) añade lo que falte, 
 
 ## Funciones exentas del freno de auditoría
 
-`audit_log_freno()` limita a 300 por hora y miembro las filas de auditoría de origen `cliente`. Las funciones de lote que escriben la suya con la sesión están en una lista de exentas, reconocidas por la pila de llamadas. La lista nace en `02b-auditoria-freno.sql` y la vigente es la de `02d-auditoria-exentas.sql`: `aplicar_transicion`, `crm_exportar`, `productos_importar`, `terceros_importar` y `terceros_exportar`.
+`audit_log_freno()` limita a 300 por hora y miembro las filas de auditoría de origen `cliente`. Las funciones de lote que escriben la suya con la sesión están en una lista de exentas, reconocidas por la pila de llamadas. La lista nace en `02b-auditoria-freno.sql`, `02d-auditoria-exentas.sql` la amplía y la definición vigente es la de `02e-auditoria-pila.sql`: `aplicar_transicion`, `crm_exportar`, `productos_importar`, `terceros_importar` y `terceros_exportar`. Desde `02e` la exención exige una línea de marco de la pila (columna 0, dos palabras, la firma exacta y el número de línea), con el criterio de la guarda de `24b`: un comentario que cite la firma dentro de una sentencia no exime.
 
 Para añadir una:
 
